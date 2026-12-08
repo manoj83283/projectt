@@ -3,8 +3,22 @@ import mongoose from "mongoose";
 import Booking, {
   BOOKING_STATUSES,
 } from "../models/Booking.js";
+
 import Chat from "../models/chat.js";
 import Message from "../models/Message.js";
+
+// =====================================================
+// CONSTANTS
+// =====================================================
+
+const BOOKING_ROOM_PREFIX = "booking:";
+const NEGOTIATION_ROOM_PREFIX = "negotiation:";
+
+const TERMINAL_CHAT_STATUSES = [
+  BOOKING_STATUSES.COMPLETED,
+  BOOKING_STATUSES.CANCELLED,
+  BOOKING_STATUSES.REJECTED,
+];
 
 // =====================================================
 // COMMON HELPERS
@@ -64,6 +78,44 @@ const normalizeNumber = (
     : fallback;
 };
 
+const normalizeBoolean = (
+  value,
+  fallback = false
+) => {
+  if (value === null || value === undefined) {
+    return fallback;
+  }
+
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  if (typeof value === "number") {
+    return value !== 0;
+  }
+
+  const normalized =
+    value.toString().trim().toLowerCase();
+
+  if (
+    normalized === "true" ||
+    normalized === "1" ||
+    normalized === "yes"
+  ) {
+    return true;
+  }
+
+  if (
+    normalized === "false" ||
+    normalized === "0" ||
+    normalized === "no"
+  ) {
+    return false;
+  }
+
+  return fallback;
+};
+
 const isValidObjectId = (value) => {
   return mongoose.Types.ObjectId.isValid(
     value
@@ -96,8 +148,7 @@ const asPlainObject = (document) => {
   }
 
   if (
-    typeof document.toObject ===
-    "function"
+    typeof document.toObject === "function"
   ) {
     return document.toObject({
       virtuals: true,
@@ -107,6 +158,76 @@ const asPlainObject = (document) => {
   return {
     ...document,
   };
+};
+
+// =====================================================
+// ROOM HELPERS
+// =====================================================
+
+const normalizeBookingRoomId = (value) => {
+  const rawValue =
+    normalizeString(value);
+
+  if (!rawValue) {
+    return "";
+  }
+
+  if (
+    rawValue.startsWith(
+      BOOKING_ROOM_PREFIX
+    )
+  ) {
+    const bookingId =
+      rawValue
+        .substring(
+          BOOKING_ROOM_PREFIX.length
+        )
+        .trim();
+
+    if (!isValidObjectId(bookingId)) {
+      return "";
+    }
+
+    return `${BOOKING_ROOM_PREFIX}${bookingId}`;
+  }
+
+  if (isValidObjectId(rawValue)) {
+    return `${BOOKING_ROOM_PREFIX}${rawValue}`;
+  }
+
+  return "";
+};
+
+const normalizeNegotiationRoomId = (
+  value
+) => {
+  const rawValue =
+    normalizeString(value);
+
+  if (!rawValue) {
+    return "";
+  }
+
+  if (
+    rawValue.startsWith(
+      NEGOTIATION_ROOM_PREFIX
+    )
+  ) {
+    const conversationId =
+      rawValue
+        .substring(
+          NEGOTIATION_ROOM_PREFIX.length
+        )
+        .trim();
+
+    if (!conversationId) {
+      return "";
+    }
+
+    return `${NEGOTIATION_ROOM_PREFIX}${conversationId}`;
+  }
+
+  return "";
 };
 
 const normalizeRoomId = (value) => {
@@ -119,33 +240,26 @@ const normalizeRoomId = (value) => {
 
   if (
     rawValue.startsWith(
-      "booking:"
+      BOOKING_ROOM_PREFIX
     )
   ) {
-    const bookingId =
+    return normalizeBookingRoomId(
       rawValue
-        .substring(
-          "booking:".length
-        )
-        .trim();
-
-    if (
-      !isValidObjectId(
-        bookingId
-      )
-    ) {
-      return "";
-    }
-
-    return `booking:${bookingId}`;
+    );
   }
 
   if (
-    isValidObjectId(
-      rawValue
+    rawValue.startsWith(
+      NEGOTIATION_ROOM_PREFIX
     )
   ) {
-    return `booking:${rawValue}`;
+    return normalizeNegotiationRoomId(
+      rawValue
+    );
+  }
+
+  if (isValidObjectId(rawValue)) {
+    return `${BOOKING_ROOM_PREFIX}${rawValue}`;
   }
 
   return "";
@@ -172,13 +286,13 @@ const extractBookingId = (
 
   if (
     normalizedRoomId.startsWith(
-      "booking:"
+      BOOKING_ROOM_PREFIX
     )
   ) {
     const value =
       normalizedRoomId
         .substring(
-          "booking:".length
+          BOOKING_ROOM_PREFIX.length
         )
         .trim();
 
@@ -198,6 +312,33 @@ const extractBookingId = (
   return "";
 };
 
+const isBookingRoom = (roomId) => {
+  return normalizeString(
+    roomId
+  ).startsWith(
+    BOOKING_ROOM_PREFIX
+  );
+};
+
+const isNegotiationRoom = (roomId) => {
+  return normalizeString(
+    roomId
+  ).startsWith(
+    NEGOTIATION_ROOM_PREFIX
+  );
+};
+
+const createNegotiationRoomId = () => {
+  const id =
+    new mongoose.Types.ObjectId();
+
+  return `${NEGOTIATION_ROOM_PREFIX}${id.toString()}`;
+};
+
+// =====================================================
+// PAGINATION
+// =====================================================
+
 const getPagination = (req) => {
   const page = Math.max(
     1,
@@ -209,16 +350,15 @@ const getPagination = (req) => {
     )
   );
 
-  const requestedLimit =
-    Math.max(
-      1,
-      Math.floor(
-        normalizeNumber(
-          req.query.limit,
-          50
-        )
+  const requestedLimit = Math.max(
+    1,
+    Math.floor(
+      normalizeNumber(
+        req.query.limit,
+        50
       )
-    );
+    )
+  );
 
   const limit = Math.min(
     requestedLimit,
@@ -232,6 +372,10 @@ const getPagination = (req) => {
       (page - 1) * limit,
   };
 };
+
+// =====================================================
+// ERROR HELPERS
+// =====================================================
 
 const sendError = (
   res,
@@ -327,13 +471,13 @@ const serializeDirectMessage = (
     senderId:
       getDocumentId(
         value.sender ||
-        value.senderId
+          value.senderId
       ),
 
     receiverId:
       getDocumentId(
         value.receiver ||
-        value.receiverId
+          value.receiverId
       ),
 
     message:
@@ -359,13 +503,15 @@ const serializeRoomMessage = (
       value.bookingId
     );
 
-  const roomId =
+  let roomId =
     normalizeString(
-      value.roomId,
-      bookingId
-        ? `booking:${bookingId}`
-        : ""
+      value.roomId
     );
+
+  if (!roomId && bookingId) {
+    roomId =
+      `${BOOKING_ROOM_PREFIX}${bookingId}`;
+  }
 
   return {
     ...value,
@@ -379,16 +525,21 @@ const serializeRoomMessage = (
 
     roomId,
 
+    serviceId:
+      getDocumentId(
+        value.serviceId
+      ),
+
     senderId:
       getDocumentId(
         value.senderId ||
-        value.sender
+          value.sender
       ),
 
     receiverId:
       getDocumentId(
         value.receiverId ||
-        value.receiver
+          value.receiver
       ),
 
     message:
@@ -403,6 +554,10 @@ const serializeRoomMessage = (
 
     delivered:
       value.delivered === true,
+
+    negotiationMode:
+      value.negotiationMode === true ||
+      isNegotiationRoom(roomId),
   };
 };
 
@@ -454,7 +609,7 @@ const emitMessageCreated = (
     message.roomId,
 
     message.bookingId
-      ? `booking:${message.bookingId}`
+      ? `${BOOKING_ROOM_PREFIX}${message.bookingId}`
       : "",
 
     message.bookingId,
@@ -517,7 +672,7 @@ const emitReadReceipt = (
     message.roomId,
 
     message.bookingId
-      ? `booking:${message.bookingId}`
+      ? `${BOOKING_ROOM_PREFIX}${message.bookingId}`
       : "",
 
     message.senderId
@@ -545,7 +700,48 @@ const emitReadReceipt = (
 };
 
 // =====================================================
-// BOOKING ACCESS HELPERS
+// BOOKING CHAT RULES
+// =====================================================
+
+const canUseBookingChat = (
+  booking
+) => {
+  if (!booking) {
+    return false;
+  }
+
+  if (
+    booking.chatEnabled !==
+    true
+  ) {
+    return false;
+  }
+
+  if (
+    TERMINAL_CHAT_STATUSES.includes(
+      booking.status
+    )
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+const canViewBookingChatHistory = (
+  booking
+) => {
+  if (!booking) {
+    return false;
+  }
+
+  return TERMINAL_CHAT_STATUSES.includes(
+    booking.status
+  );
+};
+
+// =====================================================
+// BOOKING ACCESS
 // =====================================================
 
 const getBookingForChat =
@@ -612,13 +808,16 @@ const getBookingParticipantData = (
     providerId,
     isCustomer,
     isProvider,
+
     hasAccess:
       isCustomer ||
       isProvider,
+
     otherUser:
       isCustomer
         ? provider
         : customer,
+
     otherUserId:
       isCustomer
         ? providerId
@@ -670,9 +869,9 @@ const validateBookingChatAccess =
     }
 
     const roomId =
-      normalizeRoomId(
+      normalizeBookingRoomId(
         booking.chatRoomId ||
-        booking._id.toString()
+          booking._id.toString()
       );
 
     if (!roomId) {
@@ -684,38 +883,29 @@ const validateBookingChatAccess =
       };
     }
 
-    if (
-      booking.otpVerified !==
-      true
-    ) {
-      return {
-        success: false,
-        statusCode: 403,
-        message:
-          "Chat becomes available after service OTP verification",
-      };
-    }
-
-    const activeChatStatuses = [
-      BOOKING_STATUSES.OTP_VERIFIED,
-      BOOKING_STATUSES.IN_PROGRESS,
-    ];
-
-    const historyStatuses = [
-      BOOKING_STATUSES.COMPLETED,
-      BOOKING_STATUSES.CANCELLED,
-      BOOKING_STATUSES.REJECTED,
-    ];
+    // =================================================
+    // IMPORTANT
+    //
+    // NO OTP CHECK HERE.
+    //
+    // Booking Chat is controlled by chatEnabled.
+    //
+    // Example:
+    //
+    // status: pending
+    // chatEnabled: true
+    //
+    // => Chat is writable.
+    // =================================================
 
     const canWrite =
-      booking.chatEnabled === true &&
-      activeChatStatuses.includes(
-        booking.status
+      canUseBookingChat(
+        booking
       );
 
     const canReadHistory =
-      historyStatuses.includes(
-        booking.status
+      canViewBookingChatHistory(
+        booking
       );
 
     if (
@@ -726,7 +916,7 @@ const validateBookingChatAccess =
         success: false,
         statusCode: 403,
         message:
-          "Chat is not available for the current booking status",
+          "Chat is unavailable for this booking",
       };
     }
 
@@ -748,7 +938,8 @@ const validateBookingChatAccess =
       participantData,
       roomId,
 
-      chatEnabled: canWrite,
+      chatEnabled:
+        canWrite,
 
       readOnly:
         !canWrite &&
@@ -757,7 +948,7 @@ const validateBookingChatAccess =
   };
 
 // =====================================================
-// MESSAGE QUERY HELPERS
+// MESSAGE QUERY POPULATION
 // =====================================================
 
 const populateRoomMessageQuery = (
@@ -787,10 +978,548 @@ const populateRoomMessageQuery = (
 };
 
 // =====================================================
-// GET CHAT ROOMS
+// NEGOTIATION HELPERS
+// =====================================================
+
+const getNegotiationMessages =
+  async ({
+    roomId,
+    userId,
+    page = 1,
+    limit = 50,
+  }) => {
+    const skip =
+      (page - 1) * limit;
+
+    const filter = {
+      roomId,
+
+      deletedAt: null,
+
+      $or: [
+        {
+          senderId:
+            userId,
+        },
+        {
+          receiverId:
+            userId,
+        },
+      ],
+    };
+
+    const [
+      total,
+      messages,
+    ] = await Promise.all([
+      Message.countDocuments(
+        filter
+      ),
+
+      populateRoomMessageQuery(
+        Message.find(filter)
+          .sort({
+            createdAt: -1,
+          })
+          .skip(skip)
+          .limit(limit)
+      ),
+    ]);
+
+    return {
+      total,
+
+      messages:
+        messages
+          .reverse()
+          .map(
+            serializeRoomMessage
+          )
+          .filter(Boolean),
+    };
+  };
+
+const findNegotiationParticipantIds =
+  async (roomId) => {
+    const message =
+      await Message.findOne({
+        roomId,
+        negotiationMode: true,
+        deletedAt: null,
+      })
+        .sort({
+          createdAt: 1,
+        });
+
+    if (!message) {
+      return {
+        customerId: "",
+        providerId: "",
+      };
+    }
+
+    const senderId =
+      getDocumentId(
+        message.senderId ||
+          message.sender
+      );
+
+    const receiverId =
+      getDocumentId(
+        message.receiverId ||
+          message.receiver
+      );
+
+    const senderRole =
+      normalizeString(
+        message.senderRole
+      ).toLowerCase();
+
+    if (
+      senderRole === "provider"
+    ) {
+      return {
+        customerId:
+          receiverId,
+        providerId:
+          senderId,
+      };
+    }
+
+    return {
+      customerId:
+        senderId,
+      providerId:
+        receiverId,
+    };
+  };
+
+// =====================================================
+// OPEN NEGOTIATION
+//
+// POST /api/chat/negotiation
+// =====================================================
+
+export const openNegotiation =
+  async (req, res) => {
+    try {
+      const customerId =
+        getAuthenticatedUserId(
+          req
+        );
+
+      if (
+        !customerId ||
+        !isValidObjectId(
+          customerId
+        )
+      ) {
+        return sendError(
+          res,
+          401,
+          "Authentication required"
+        );
+      }
+
+      const serviceId =
+        normalizeString(
+          req.body.serviceId
+        );
+
+      const providerId =
+        normalizeString(
+          req.body.providerId
+        );
+
+      const topic =
+        normalizeString(
+          req.body.topic,
+          "general"
+        );
+
+      const bookingDate =
+        normalizeString(
+          req.body.bookingDate
+        );
+
+      const bookingTime =
+        normalizeString(
+          req.body.bookingTime
+        );
+
+      if (
+        !serviceId ||
+        !isValidObjectId(
+          serviceId
+        )
+      ) {
+        return sendError(
+          res,
+          400,
+          "A valid service ID is required"
+        );
+      }
+
+      if (
+        !providerId ||
+        !isValidObjectId(
+          providerId
+        )
+      ) {
+        return sendError(
+          res,
+          400,
+          "A valid provider ID is required"
+        );
+      }
+
+      if (
+        providerId ===
+        customerId
+      ) {
+        return sendError(
+          res,
+          400,
+          "You cannot negotiate with yourself"
+        );
+      }
+
+      // =================================================
+      // REUSE EXISTING NEGOTIATION ROOM
+      //
+      // Room metadata is carried by existing messages.
+      //
+      // If no message exists yet, create a lightweight
+      // system-style starter record so the room becomes
+      // discoverable by both participants.
+      // =================================================
+
+      const existingMessage =
+        await Message.findOne({
+          serviceId,
+          negotiationMode: true,
+          deletedAt: null,
+
+          $or: [
+            {
+              senderId:
+                customerId,
+              receiverId:
+                providerId,
+            },
+            {
+              senderId:
+                providerId,
+              receiverId:
+                customerId,
+            },
+          ],
+        }).sort({
+          createdAt: -1,
+        });
+
+      let roomId =
+        normalizeString(
+          existingMessage?.roomId
+        );
+
+      if (
+        !roomId ||
+        !isNegotiationRoom(
+          roomId
+        )
+      ) {
+        roomId =
+          createNegotiationRoomId();
+      }
+
+      const room = {
+        id:
+          roomId,
+
+        roomId,
+
+        chatRoomId:
+          roomId,
+
+        type:
+          "negotiation",
+
+        chatType:
+          "negotiation",
+
+        negotiationMode:
+          true,
+
+        serviceId,
+
+        providerId,
+
+        customerId,
+
+        topic,
+
+        negotiationTopic:
+          topic,
+
+        bookingDate:
+          bookingDate ||
+          null,
+
+        bookingTime:
+          bookingTime ||
+          null,
+
+        chatEnabled:
+          true,
+
+        readOnly:
+          false,
+
+        createdAt:
+          existingMessage?.createdAt ||
+          new Date(),
+
+        updatedAt:
+          existingMessage?.updatedAt ||
+          new Date(),
+      };
+
+      return res.status(
+        existingMessage
+          ? 200
+          : 201
+      ).json({
+        success: true,
+
+        message:
+          existingMessage
+            ? "Negotiation chat opened successfully"
+            : "Negotiation chat created successfully",
+
+        room,
+        chatRoom: room,
+        conversation: room,
+        negotiation: room,
+        data: room,
+      });
+    } catch (error) {
+      return sendControllerError(
+        res,
+        "Open Negotiation Error",
+        error
+      );
+    }
+  };
+
+// =====================================================
+// GET NEGOTIATIONS
+//
+// GET /api/chat/negotiations
+// =====================================================
+
+export const getNegotiations =
+  async (req, res) => {
+    try {
+      const userId =
+        getAuthenticatedUserId(
+          req
+        );
+
+      if (
+        !userId ||
+        !isValidObjectId(
+          userId
+        )
+      ) {
+        return sendError(
+          res,
+          401,
+          "Authentication required"
+        );
+      }
+
+      const messages =
+        await populateRoomMessageQuery(
+          Message.find({
+            negotiationMode: true,
+
+            roomId: {
+              $regex:
+                "^negotiation:",
+            },
+
+            deletedAt: null,
+
+            $or: [
+              {
+                senderId:
+                  userId,
+              },
+              {
+                receiverId:
+                  userId,
+              },
+            ],
+          }).sort({
+            createdAt: -1,
+          })
+        );
+
+      const roomsById =
+        new Map();
+
+      for (
+        const document of
+        messages
+      ) {
+        const message =
+          serializeRoomMessage(
+            document
+          );
+
+        if (!message) {
+          continue;
+        }
+
+        const roomId =
+          normalizeString(
+            message.roomId
+          );
+
+        if (!roomId) {
+          continue;
+        }
+
+        if (
+          roomsById.has(
+            roomId
+          )
+        ) {
+          const existing =
+            roomsById.get(
+              roomId
+            );
+
+          if (
+            message.receiverId ===
+              userId &&
+            message.isRead !== true
+          ) {
+            existing.unreadCount +=
+              1;
+          }
+
+          continue;
+        }
+
+        const isCurrentUserSender =
+          message.senderId ===
+          userId;
+
+        roomsById.set(
+          roomId,
+          {
+            id:
+              roomId,
+
+            roomId,
+
+            chatRoomId:
+              roomId,
+
+            type:
+              "negotiation",
+
+            chatType:
+              "negotiation",
+
+            negotiationMode:
+              true,
+
+            serviceId:
+              message.serviceId ||
+              "",
+
+            participantId:
+              isCurrentUserSender
+                ? message.receiverId
+                : message.senderId,
+
+            participant:
+              isCurrentUserSender
+                ? message.receiverId
+                : message.senderId,
+
+            lastMessage:
+              message.message ||
+              "",
+
+            latestMessage:
+              message,
+
+            lastMessageAt:
+              message.createdAt ||
+              message.updatedAt ||
+              new Date(),
+
+            unreadCount:
+              message.receiverId ===
+                userId &&
+              message.isRead !== true
+                ? 1
+                : 0,
+
+            chatEnabled:
+              true,
+
+            readOnly:
+              false,
+          }
+        );
+      }
+
+      const rooms = [
+        ...roomsById.values(),
+      ];
+
+      return res.status(200).json({
+        success: true,
+
+        message:
+          "Negotiation conversations fetched successfully",
+
+        negotiations:
+          rooms,
+
+        rooms,
+
+        conversations:
+          rooms,
+
+        data:
+          rooms,
+
+        count:
+          rooms.length,
+      });
+    } catch (error) {
+      return sendControllerError(
+        res,
+        "Get Negotiations Error",
+        error
+      );
+    }
+  };
+
+// =====================================================
+// GET USER ROOMS
 //
 // GET /api/chat/rooms
-// GET /api/provider/chat/rooms
+//
+// IMPORTANT:
+//
+// NO otpVerified:true FILTER.
 // =====================================================
 
 export const getUserRooms = async (
@@ -800,6 +1529,11 @@ export const getUserRooms = async (
   try {
     const userId =
       getAuthenticatedUserId(req);
+
+    const role =
+      getAuthenticatedUserRole(
+        req
+      );
 
     if (
       !userId ||
@@ -812,23 +1546,28 @@ export const getUserRooms = async (
       );
     }
 
+    // =================================================
+    // BOOKING ROOMS
+    // =================================================
+
     const bookings =
       await Booking.find({
         $or: [
           {
-            user: userId,
+            user:
+              userId,
           },
           {
-            customer: userId,
+            customer:
+              userId,
           },
           {
-            provider: userId,
+            provider:
+              userId,
           },
         ],
-        otpVerified: true,
 
         deletedAt: null,
-        
       })
         .populate(
           "user",
@@ -862,14 +1601,47 @@ export const getUserRooms = async (
           userId
         );
 
+      const isAdmin =
+        role === "admin" ||
+        role ===
+          "super_admin";
+
+      if (
+        !participantData.hasAccess &&
+        !isAdmin
+      ) {
+        continue;
+      }
+
+      const canWrite =
+        canUseBookingChat(
+          booking
+        );
+
+      const canReadHistory =
+        canViewBookingChatHistory(
+          booking
+        );
+
+      if (
+        !canWrite &&
+        !canReadHistory
+      ) {
+        continue;
+      }
+
       const bookingId =
         booking._id.toString();
 
       const roomId =
-        normalizeRoomId(
+        normalizeBookingRoomId(
           booking.chatRoomId ||
-          bookingId
+            bookingId
         );
+
+      if (!roomId) {
+        continue;
+      }
 
       const latestMessageDocument =
         await populateRoomMessageQuery(
@@ -888,9 +1660,11 @@ export const getUserRooms = async (
               },
             ],
 
-            deletedAt: null,
+            deletedAt:
+              null,
           }).sort({
-            createdAt: -1,
+            createdAt:
+              -1,
           })
         );
 
@@ -908,44 +1682,57 @@ export const getUserRooms = async (
             userId,
 
           isRead: {
-            $ne: true,
-          },
-
-          read: {
-            $ne: true,
+            $ne:
+              true,
           },
 
           deletedForReceiver: {
-            $ne: true,
+            $ne:
+              true,
           },
 
-          deletedAt: null,
+          deletedAt:
+            null,
         });
 
       const bookingValue =
-        asPlainObject(booking);
+        asPlainObject(
+          booking
+        );
 
       rooms.push({
-        id: roomId,
+        id:
+          roomId,
+
         roomId,
+
+        chatRoomId:
+          roomId,
+
         bookingId,
 
         bookingNumber:
           booking.bookingNumber ||
           "",
 
-        type: "booking",
+        type:
+          "booking",
+
+        chatType:
+          "booking",
+
+        negotiationMode:
+          false,
 
         status:
           booking.status,
 
         chatEnabled:
-          booking.chatEnabled !==
-          false,
+          canWrite,
 
         readOnly:
-           booking.chatEnabled !==
-           true,
+          !canWrite &&
+          canReadHistory,
 
         participantId:
           participantData
@@ -984,6 +1771,171 @@ export const getUserRooms = async (
       });
     }
 
+    // =================================================
+    // NEGOTIATION ROOMS
+    // =================================================
+
+    const negotiationMessages =
+      await populateRoomMessageQuery(
+        Message.find({
+          negotiationMode:
+            true,
+
+          roomId: {
+            $regex:
+              "^negotiation:",
+          },
+
+          deletedAt:
+            null,
+
+          $or: [
+            {
+              senderId:
+                userId,
+            },
+            {
+              receiverId:
+                userId,
+            },
+          ],
+        }).sort({
+          createdAt:
+            -1,
+        })
+      );
+
+    const negotiationRooms =
+      new Map();
+
+    for (
+      const document of
+      negotiationMessages
+    ) {
+      const message =
+        serializeRoomMessage(
+          document
+        );
+
+      if (!message) {
+        continue;
+      }
+
+      const roomId =
+        normalizeString(
+          message.roomId
+        );
+
+      if (!roomId) {
+        continue;
+      }
+
+      if (
+        negotiationRooms.has(
+          roomId
+        )
+      ) {
+        const existing =
+          negotiationRooms.get(
+            roomId
+          );
+
+        if (
+          message.receiverId ===
+            userId &&
+          message.isRead !== true
+        ) {
+          existing.unreadCount +=
+            1;
+        }
+
+        continue;
+      }
+
+      const senderIsCurrentUser =
+        message.senderId ===
+        userId;
+
+      negotiationRooms.set(
+        roomId,
+        {
+          id:
+            roomId,
+
+          roomId,
+
+          chatRoomId:
+            roomId,
+
+          type:
+            "negotiation",
+
+          chatType:
+            "negotiation",
+
+          negotiationMode:
+            true,
+
+          serviceId:
+            message.serviceId ||
+            "",
+
+          participantId:
+            senderIsCurrentUser
+              ? message.receiverId
+              : message.senderId,
+
+          participant:
+            senderIsCurrentUser
+              ? message.receiver
+              : message.sender,
+
+          user:
+            senderIsCurrentUser
+              ? message.receiver
+              : message.sender,
+
+          customer:
+            senderIsCurrentUser
+              ? message.sender
+              : message.receiver,
+
+          provider:
+            senderIsCurrentUser
+              ? message.receiver
+              : message.sender,
+
+          lastMessage:
+            message.message ||
+            "",
+
+          lastMessageAt:
+            message.createdAt ||
+            new Date(),
+
+          latestMessage:
+            message,
+
+          unreadCount:
+            message.receiverId ===
+              userId &&
+            message.isRead !== true
+              ? 1
+              : 0,
+
+          chatEnabled:
+            true,
+
+          readOnly:
+            false,
+        }
+      );
+    }
+
+    rooms.push(
+      ...negotiationRooms.values()
+    );
+
     rooms.sort(
       (
         firstRoom,
@@ -993,14 +1945,14 @@ export const getUserRooms = async (
           new Date(
             firstRoom
               .lastMessageAt ||
-            0
+              0
           ).getTime();
 
         const secondDate =
           new Date(
             secondRoom
               .lastMessageAt ||
-            0
+              0
           ).getTime();
 
         return (
@@ -1012,12 +1964,20 @@ export const getUserRooms = async (
 
     return res.status(200).json({
       success: true,
+
       message:
         "Chat rooms fetched successfully",
+
       rooms,
-      conversations: rooms,
-      data: rooms,
-      count: rooms.length,
+
+      conversations:
+        rooms,
+
+      data:
+        rooms,
+
+      count:
+        rooms.length,
     });
   } catch (error) {
     return sendControllerError(
@@ -1029,10 +1989,14 @@ export const getUserRooms = async (
 };
 
 // =====================================================
-// SEND BOOKING ROOM MESSAGE
+// SEND COMMON ROOM MESSAGE
 //
 // POST /api/chat/room
-// POST /api/provider/chat/room
+//
+// Used for BOTH:
+//
+// booking:<bookingId>
+// negotiation:<conversationId>
 // =====================================================
 
 export const sendRoomMessage = async (
@@ -1041,7 +2005,9 @@ export const sendRoomMessage = async (
 ) => {
   try {
     const senderId =
-      getAuthenticatedUserId(req);
+      getAuthenticatedUserId(
+        req
+      );
 
     const senderRole =
       getAuthenticatedUserRole(
@@ -1064,8 +2030,215 @@ export const sendRoomMessage = async (
     const requestedRoomId =
       normalizeString(
         req.body.roomId ||
-        req.body.chatRoomId
+          req.body.chatRoomId
       );
+
+    if (!requestedRoomId) {
+      return sendError(
+        res,
+        400,
+        "Chat room ID is required"
+      );
+    }
+
+    const message =
+      normalizeString(
+        req.body.message ||
+          req.body.text ||
+          req.body.content
+      );
+
+    if (!message) {
+      return sendError(
+        res,
+        400,
+        "Message is required"
+      );
+    }
+
+    if (
+      message.length >
+      5000
+    ) {
+      return sendError(
+        res,
+        400,
+        "Message cannot exceed 5000 characters"
+      );
+    }
+
+    const requestedReceiverId =
+      normalizeString(
+        req.body.receiverId ||
+          req.body.receiver
+      );
+
+    const negotiationMode =
+      normalizeBoolean(
+        req.body.negotiationMode,
+        isNegotiationRoom(
+          requestedRoomId
+        )
+      );
+
+    const messageType =
+      normalizeString(
+        req.body.messageType,
+        "text"
+      ).toLowerCase();
+
+    // =================================================
+    // NEGOTIATION MESSAGE
+    // =================================================
+
+    if (
+      negotiationMode ||
+      isNegotiationRoom(
+        requestedRoomId
+      )
+    ) {
+      const roomId =
+        normalizeNegotiationRoomId(
+          requestedRoomId
+        );
+
+      if (!roomId) {
+        return sendError(
+          res,
+          400,
+          "A valid negotiation room is required"
+        );
+      }
+
+      if (
+        !requestedReceiverId ||
+        !isValidObjectId(
+          requestedReceiverId
+        )
+      ) {
+        return sendError(
+          res,
+          400,
+          "A valid receiver ID is required"
+        );
+      }
+
+      if (
+        requestedReceiverId ===
+        senderId
+      ) {
+        return sendError(
+          res,
+          400,
+          "You cannot send a message to yourself"
+        );
+      }
+
+      const serviceId =
+        normalizeString(
+          req.body.serviceId
+        );
+
+      if (
+        serviceId &&
+        !isValidObjectId(
+          serviceId
+        )
+      ) {
+        return sendError(
+          res,
+          400,
+          "Invalid service ID"
+        );
+      }
+
+      const createdMessage =
+        await Message.create({
+          roomId,
+
+          senderId,
+
+          receiverId:
+            requestedReceiverId,
+
+          sender:
+            senderId,
+
+          receiver:
+            requestedReceiverId,
+
+          serviceId:
+            serviceId ||
+            undefined,
+
+          negotiationMode:
+            true,
+
+          message,
+
+          text:
+            message,
+
+          content:
+            message,
+
+          messageType,
+
+          senderRole:
+            senderRole ===
+            "user"
+              ? "customer"
+              : senderRole,
+
+          isRead:
+            false,
+
+          read:
+            false,
+
+          delivered:
+            true,
+
+          deliveredAt:
+            new Date(),
+        });
+
+      const populatedMessage =
+        await populateRoomMessageQuery(
+          Message.findById(
+            createdMessage._id
+          )
+        );
+
+      const data =
+        serializeRoomMessage(
+          populatedMessage ||
+            createdMessage
+        );
+
+      emitMessageCreated(
+        data
+      );
+
+      return res.status(201).json({
+        success: true,
+
+        message:
+          "Room message sent successfully",
+
+        chatMessage:
+          data,
+
+        savedMessage:
+          data,
+
+        data,
+      });
+    }
+
+    // =================================================
+    // BOOKING MESSAGE
+    // =================================================
 
     const bookingId =
       extractBookingId(
@@ -1089,12 +2262,15 @@ export const sendRoomMessage = async (
     const access =
       await validateBookingChatAccess({
         bookingId,
+
         currentUserId:
           senderId,
+
         role:
           senderRole,
-          requireWriteAccess:
-            true,
+
+        requireWriteAccess:
+          true,
       });
 
     if (!access.success) {
@@ -1107,79 +2283,49 @@ export const sendRoomMessage = async (
 
     if (
       !access.participantData
-         .hasAccess
-) {
-  return sendError(
-    res,
-    403,
-    "Only booking participants can send chat messages"
-  );
-}
-
-    const message =
-      normalizeString(
-        req.body.message ||
-        req.body.text ||
-        req.body.content
-      );
-
-    if (!message) {
-      return sendError(
-        res,
-        400,
-        "Message is required"
-      );
-    }
-
-    if (
-      message.length > 5000
+        .hasAccess &&
+      senderRole !== "admin" &&
+      senderRole !==
+        "super_admin"
     ) {
       return sendError(
         res,
-        400,
-        "Message cannot exceed 5000 characters"
+        403,
+        "Only booking participants can send chat messages"
       );
     }
 
     const receiverId =
-  access.participantData
-    .otherUserId;
-
-if (
-  !receiverId ||
-  !isValidObjectId(
-    receiverId
-  )
-) {
-  return sendError(
-    res,
-    400,
-    "Booking chat receiver is unavailable"
-  );
-}
-
-if (
-  receiverId === senderId
-) {
-  return sendError(
-    res,
-    400,
-    "Invalid booking chat participants"
-  );
-}
-
-    const allowedReceiverIds = [
       access.participantData
-        .customerId,
-      access.participantData
-        .providerId,
-    ];
+        .otherUserId;
 
     if (
-      senderRole !== "admin" &&
-      !allowedReceiverIds.includes(
+      !receiverId ||
+      !isValidObjectId(
         receiverId
       )
+    ) {
+      return sendError(
+        res,
+        400,
+        "Booking chat receiver is unavailable"
+      );
+    }
+
+    if (
+      receiverId === senderId
+    ) {
+      return sendError(
+        res,
+        400,
+        "Invalid booking chat participants"
+      );
+    }
+
+    if (
+      requestedReceiverId &&
+      requestedReceiverId !==
+        receiverId
     ) {
       return sendError(
         res,
@@ -1189,23 +2335,25 @@ if (
     }
 
     const roomId =
-      normalizeRoomId(
-        access.booking.chatRoomId ||
-        requestedRoomId ||
-        bookingId
-      );
+      access.roomId;
 
-    const messageType =
-      normalizeString(
-        req.body.messageType,
-        "text"
-      ).toLowerCase();
+    const serviceId =
+      getDocumentId(
+        access.booking.service
+      );
 
     const createdMessage =
       await Message.create({
         bookingId,
+
         roomId,
+
+        serviceId:
+          serviceId ||
+          undefined,
+
         senderId,
+
         receiverId,
 
         sender:
@@ -1214,21 +2362,34 @@ if (
         receiver:
           receiverId,
 
+        negotiationMode:
+          false,
+
         message,
-        text: message,
-        content: message,
+
+        text:
+          message,
+
+        content:
+          message,
 
         messageType,
 
         senderRole:
-          senderRole === "user"
+          senderRole ===
+          "user"
             ? "customer"
             : senderRole,
 
-        isRead: false,
-        read: false,
+        isRead:
+          false,
 
-        delivered: true,
+        read:
+          false,
+
+        delivered:
+          true,
+
         deliveredAt:
           new Date(),
       });
@@ -1243,17 +2404,25 @@ if (
     const data =
       serializeRoomMessage(
         populatedMessage ||
-        createdMessage
+          createdMessage
       );
 
-    emitMessageCreated(data);
+    emitMessageCreated(
+      data
+    );
 
     return res.status(201).json({
       success: true,
+
       message:
         "Room message sent successfully",
-      chatMessage: data,
-      savedMessage: data,
+
+      chatMessage:
+        data,
+
+      savedMessage:
+        data,
+
       data,
     });
   } catch (error) {
@@ -1266,10 +2435,11 @@ if (
 };
 
 // =====================================================
-// GET BOOKING ROOM MESSAGES
+// GET ROOM MESSAGES
 //
 // GET /api/chat/room/:roomId
-// GET /api/provider/chat/room/:roomId
+//
+// Supports booking and negotiation rooms.
 // =====================================================
 
 export const getRoomMessages = async (
@@ -1278,7 +2448,9 @@ export const getRoomMessages = async (
 ) => {
   try {
     const currentUserId =
-      getAuthenticatedUserId(req);
+      getAuthenticatedUserId(
+        req
+      );
 
     const currentRole =
       getAuthenticatedUserRole(
@@ -1303,6 +2475,131 @@ export const getRoomMessages = async (
         req.params.roomId
       );
 
+    const {
+      page,
+      limit,
+      skip,
+    } = getPagination(req);
+
+    // =================================================
+    // NEGOTIATION ROOM
+    // =================================================
+
+    if (
+      isNegotiationRoom(
+        requestedRoomId
+      )
+    ) {
+      const roomId =
+        normalizeNegotiationRoomId(
+          requestedRoomId
+        );
+
+      if (!roomId) {
+        return sendError(
+          res,
+          400,
+          "A valid negotiation room is required"
+        );
+      }
+
+      const filter = {
+        roomId,
+
+        negotiationMode:
+          true,
+
+        deletedAt:
+          null,
+
+        $or: [
+          {
+            senderId:
+              currentUserId,
+          },
+          {
+            receiverId:
+              currentUserId,
+          },
+        ],
+      };
+
+      const [
+        total,
+        messages,
+      ] = await Promise.all([
+        Message.countDocuments(
+          filter
+        ),
+
+        populateRoomMessageQuery(
+          Message.find(filter)
+            .sort({
+              createdAt:
+                -1,
+            })
+            .skip(skip)
+            .limit(limit)
+        ),
+      ]);
+
+      const data =
+        messages
+          .reverse()
+          .map(
+            serializeRoomMessage
+          )
+          .filter(Boolean);
+
+      return res.status(200).json({
+        success: true,
+
+        message:
+          "Negotiation messages fetched successfully",
+
+        roomId,
+
+        negotiationMode:
+          true,
+
+        chatEnabled:
+          true,
+
+        readOnly:
+          false,
+
+        messages:
+          data,
+
+        data,
+
+        count:
+          data.length,
+
+        pagination: {
+          page,
+          limit,
+          total,
+
+          totalPages:
+            Math.ceil(
+              total / limit
+            ),
+
+          hasNextPage:
+            page * limit <
+            total,
+
+          hasPreviousPage:
+            page > 1,
+        },
+      });
+    }
+
+    // =================================================
+    // BOOKING ROOM
+    // =================================================
+
     const bookingId =
       extractBookingId(
         requestedRoomId,
@@ -1325,7 +2622,9 @@ export const getRoomMessages = async (
     const access =
       await validateBookingChatAccess({
         bookingId,
+
         currentUserId,
+
         role:
           currentRole,
       });
@@ -1338,21 +2637,10 @@ export const getRoomMessages = async (
       );
     }
 
-    const {
-      page,
-      limit,
-      skip,
-    } = getPagination(req);
-
-    const roomId =
-      normalizeRoomId(
-        access.booking.chatRoomId ||
-        requestedRoomId ||
-        bookingId
-      );
-
     const accessFilter =
-      currentRole === "admin"
+      currentRole === "admin" ||
+      currentRole ===
+        "super_admin"
         ? {}
         : {
             $or: [
@@ -1370,7 +2658,8 @@ export const getRoomMessages = async (
     const filter = {
       bookingId,
 
-      deletedAt: null,
+      deletedAt:
+        null,
 
       ...accessFilter,
     };
@@ -1386,7 +2675,8 @@ export const getRoomMessages = async (
       populateRoomMessageQuery(
         Message.find(filter)
           .sort({
-            createdAt: -1,
+            createdAt:
+              -1,
           })
           .skip(skip)
           .limit(limit)
@@ -1403,18 +2693,30 @@ export const getRoomMessages = async (
 
     return res.status(200).json({
       success: true,
+
       message:
         "Room messages fetched successfully",
-      roomId,
+
+      roomId:
+        access.roomId,
+
       bookingId,
+
       chatEnabled:
-        access.chatEnabled === true,
+        access.chatEnabled ===
+        true,
 
       readOnly:
-        access.readOnly === true,
-      messages: data,
+        access.readOnly ===
+        true,
+
+      messages:
+        data,
+
       data,
-      count: data.length,
+
+      count:
+        data.length,
 
       pagination: {
         page,
@@ -1445,16 +2747,15 @@ export const getRoomMessages = async (
 
 // =====================================================
 // MARK ONE MESSAGE AS READ
-//
-// PATCH /api/chat/read/:messageId
-// PUT /api/chat/read/:messageId
 // =====================================================
 
 export const markMessageAsRead =
   async (req, res) => {
     try {
       const userId =
-        getAuthenticatedUserId(req);
+        getAuthenticatedUserId(
+          req
+        );
 
       const messageId =
         normalizeString(
@@ -1463,7 +2764,9 @@ export const markMessageAsRead =
 
       if (
         !userId ||
-        !isValidObjectId(userId)
+        !isValidObjectId(
+          userId
+        )
       ) {
         return sendError(
           res,
@@ -1501,11 +2804,12 @@ export const markMessageAsRead =
       const receiverId =
         getDocumentId(
           message.receiverId ||
-          message.receiver
+            message.receiver
         );
 
       if (
-        receiverId !== userId
+        receiverId !==
+        userId
       ) {
         return sendError(
           res,
@@ -1514,14 +2818,22 @@ export const markMessageAsRead =
         );
       }
 
-      const now = new Date();
+      const now =
+        new Date();
 
-      message.isRead = true;
-      message.read = true;
+      message.isRead =
+        true;
+
+      message.read =
+        true;
+
       message.readAt =
-        message.readAt || now;
+        message.readAt ||
+        now;
 
-      message.delivered = true;
+      message.delivered =
+        true;
+
       message.deliveredAt =
         message.deliveredAt ||
         now;
@@ -1540,13 +2852,19 @@ export const markMessageAsRead =
           message
         );
 
-      emitReadReceipt(data);
+      emitReadReceipt(
+        data
+      );
 
       return res.status(200).json({
         success: true,
+
         message:
           "Message marked as read",
-        chatMessage: data,
+
+        chatMessage:
+          data,
+
         data,
       });
     } catch (error) {
@@ -1559,17 +2877,18 @@ export const markMessageAsRead =
   };
 
 // =====================================================
-// MARK ALL ROOM MESSAGES AS READ
+// MARK ROOM MESSAGES AS READ
 //
-// PATCH /api/chat/room/:roomId/read
-// PUT /api/chat/room/:roomId/read
+// Booking + negotiation rooms.
 // =====================================================
 
 export const markRoomMessagesAsRead =
   async (req, res) => {
     try {
       const userId =
-        getAuthenticatedUserId(req);
+        getAuthenticatedUserId(
+          req
+        );
 
       const role =
         getAuthenticatedUserRole(
@@ -1578,7 +2897,9 @@ export const markRoomMessagesAsRead =
 
       if (
         !userId ||
-        !isValidObjectId(userId)
+        !isValidObjectId(
+          userId
+        )
       ) {
         return sendError(
           res,
@@ -1592,11 +2913,105 @@ export const markRoomMessagesAsRead =
           req.params.roomId
         );
 
+      if (
+        isNegotiationRoom(
+          requestedRoomId
+        )
+      ) {
+        const roomId =
+          normalizeNegotiationRoomId(
+            requestedRoomId
+          );
+
+        const now =
+          new Date();
+
+        const result =
+          await Message.updateMany(
+            {
+              roomId,
+
+              negotiationMode:
+                true,
+
+              receiverId:
+                userId,
+
+              isRead: {
+                $ne:
+                  true,
+              },
+
+              deletedAt:
+                null,
+            },
+            {
+              $set: {
+                isRead:
+                  true,
+
+                read:
+                  true,
+
+                readAt:
+                  now,
+
+                delivered:
+                  true,
+
+                deliveredAt:
+                  now,
+              },
+            }
+          );
+
+        const receipt = {
+          roomId,
+
+          receiverId:
+            userId,
+
+          readAt:
+            now,
+
+          modifiedCount:
+            result.modifiedCount ||
+            0,
+        };
+
+        emitSocketEvent(
+          [
+            roomId,
+            `user:${userId}`,
+            `provider:${userId}`,
+          ],
+          "roomMessagesRead",
+          receipt
+        );
+
+        return res.status(200).json({
+          success: true,
+
+          message:
+            "Room messages marked as read",
+
+          roomId,
+
+          modifiedCount:
+            result.modifiedCount ||
+            0,
+
+          data:
+            receipt,
+        });
+      }
+
       const bookingId =
         extractBookingId(
           requestedRoomId,
+
           req.body.bookingId ||
-          req.query.bookingId
+            req.query.bookingId
         );
 
       if (
@@ -1615,8 +3030,10 @@ export const markRoomMessagesAsRead =
       const access =
         await validateBookingChatAccess({
           bookingId,
+
           currentUserId:
             userId,
+
           role,
         });
 
@@ -1628,7 +3045,8 @@ export const markRoomMessagesAsRead =
         );
       }
 
-      const now = new Date();
+      const now =
+        new Date();
 
       const result =
         await Message.updateMany(
@@ -1639,37 +3057,44 @@ export const markRoomMessagesAsRead =
               userId,
 
             isRead: {
-              $ne: true,
+              $ne:
+                true,
             },
 
-            deletedAt: null,
+            deletedAt:
+              null,
           },
           {
             $set: {
-              isRead: true,
-              read: true,
-              readAt: now,
-              delivered: true,
-              deliveredAt: now,
+              isRead:
+                true,
+
+              read:
+                true,
+
+              readAt:
+                now,
+
+              delivered:
+                true,
+
+              deliveredAt:
+                now,
             },
           }
         );
 
-      const roomId =
-        normalizeRoomId(
-          access.booking
-            .chatRoomId ||
-          requestedRoomId ||
-          bookingId ||
-          req.params.roomId
-        );
-
       const receipt = {
-        roomId,
+        roomId:
+          access.roomId,
+
         bookingId,
+
         receiverId:
           userId,
-        readAt: now,
+
+        readAt:
+          now,
 
         modifiedCount:
           result.modifiedCount ||
@@ -1678,18 +3103,13 @@ export const markRoomMessagesAsRead =
 
       emitSocketEvent(
         [
-          roomId,
-          `booking:${bookingId}`,
+          access.roomId,
 
-          `user:${
-            access.participantData
-              .otherUserId
-          }`,
+          `${BOOKING_ROOM_PREFIX}${bookingId}`,
 
-          `provider:${
-            access.participantData
-              .otherUserId
-          }`,
+          `user:${access.participantData.otherUserId}`,
+
+          `provider:${access.participantData.otherUserId}`,
         ],
         "roomMessagesRead",
         receipt
@@ -1697,17 +3117,21 @@ export const markRoomMessagesAsRead =
 
       return res.status(200).json({
         success: true,
+
         message:
           "Room messages marked as read",
 
-        roomId,
+        roomId:
+          access.roomId,
+
         bookingId,
 
         modifiedCount:
           result.modifiedCount ||
           0,
 
-        data: receipt,
+        data:
+          receipt,
       });
     } catch (error) {
       return sendControllerError(
@@ -1719,20 +3143,22 @@ export const markRoomMessagesAsRead =
   };
 
 // =====================================================
-// GET UNREAD MESSAGE COUNT
-//
-// GET /api/chat/unread-count
+// UNREAD COUNT
 // =====================================================
 
 export const getUnreadMessageCount =
   async (req, res) => {
     try {
       const userId =
-        getAuthenticatedUserId(req);
+        getAuthenticatedUserId(
+          req
+        );
 
       if (
         !userId ||
-        !isValidObjectId(userId)
+        !isValidObjectId(
+          userId
+        )
       ) {
         return sendError(
           res,
@@ -1751,18 +3177,17 @@ export const getUnreadMessageCount =
           userId,
 
         isRead: {
-          $ne: true,
-        },
-
-        read: {
-          $ne: true,
+          $ne:
+            true,
         },
 
         deletedForReceiver: {
-          $ne: true,
+          $ne:
+            true,
         },
 
-        deletedAt: null,
+        deletedAt:
+          null,
       };
 
       if (bookingId) {
@@ -1789,14 +3214,20 @@ export const getUnreadMessageCount =
 
       return res.status(200).json({
         success: true,
+
         message:
           "Unread message count fetched successfully",
+
         count,
-        unreadCount: count,
+
+        unreadCount:
+          count,
 
         data: {
           count,
-          unreadCount: count,
+
+          unreadCount:
+            count,
         },
       });
     } catch (error) {
@@ -1809,10 +3240,14 @@ export const getUnreadMessageCount =
   };
 
 // =====================================================
-// SEND DIRECT MESSAGE
+// LEGACY DIRECT MESSAGE
 //
 // POST /api/chat
-// POST /api/provider/chat
+//
+// Keep only for old direct-chat compatibility.
+// New Customer + Provider code should use:
+//
+// POST /api/chat/room
 // =====================================================
 
 export const sendMessage = async (
@@ -1821,11 +3256,15 @@ export const sendMessage = async (
 ) => {
   try {
     const senderId =
-      getAuthenticatedUserId(req);
+      getAuthenticatedUserId(
+        req
+      );
 
     if (
       !senderId ||
-      !isValidObjectId(senderId)
+      !isValidObjectId(
+        senderId
+      )
     ) {
       return sendError(
         res,
@@ -1837,14 +3276,14 @@ export const sendMessage = async (
     const receiverId =
       normalizeString(
         req.body.receiverId ||
-        req.body.receiver
+          req.body.receiver
       );
 
     const message =
       normalizeString(
         req.body.message ||
-        req.body.text ||
-        req.body.content
+          req.body.text ||
+          req.body.content
       );
 
     if (
@@ -1869,7 +3308,8 @@ export const sendMessage = async (
     }
 
     if (
-      message.length > 5000
+      message.length >
+      5000
     ) {
       return sendError(
         res,
@@ -1879,7 +3319,8 @@ export const sendMessage = async (
     }
 
     if (
-      receiverId === senderId
+      receiverId ===
+      senderId
     ) {
       return sendError(
         res,
@@ -1931,9 +3372,13 @@ export const sendMessage = async (
 
     return res.status(201).json({
       success: true,
+
       message:
         "Message sent successfully",
-      chat: data,
+
+      chat:
+        data,
+
       data,
     });
   } catch (error) {
@@ -1946,10 +3391,9 @@ export const sendMessage = async (
 };
 
 // =====================================================
-// GET DIRECT MESSAGES
+// LEGACY DIRECT MESSAGES
 //
 // GET /api/chat/:userId
-// GET /api/provider/chat/:userId
 // =====================================================
 
 export const getMessages = async (
@@ -1958,7 +3402,9 @@ export const getMessages = async (
 ) => {
   try {
     const authenticatedUserId =
-      getAuthenticatedUserId(req);
+      getAuthenticatedUserId(
+        req
+      );
 
     if (
       !authenticatedUserId ||
@@ -1980,7 +3426,9 @@ export const getMessages = async (
 
     if (
       !userId ||
-      !isValidObjectId(userId)
+      !isValidObjectId(
+        userId
+      )
     ) {
       return sendError(
         res,
@@ -2032,7 +3480,8 @@ export const getMessages = async (
           "firstName lastName name fullName email phone mobile profileImage role businessName shopName isOnline"
         )
         .sort({
-          createdAt: -1,
+          createdAt:
+            -1,
         })
         .skip(skip)
         .limit(limit),
@@ -2048,12 +3497,20 @@ export const getMessages = async (
 
     return res.status(200).json({
       success: true,
+
       message:
         "Messages fetched successfully",
-      messages: data,
-      chats: data,
+
+      messages:
+        data,
+
+      chats:
+        data,
+
       data,
-      count: data.length,
+
+      count:
+        data.length,
 
       pagination: {
         page,

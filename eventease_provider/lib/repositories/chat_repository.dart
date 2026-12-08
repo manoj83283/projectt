@@ -6,6 +6,49 @@ import '../services/chat_service.dart';
 
 // =====================================================
 // CHAT REPOSITORY
+//
+// FINAL EVENTEASE CHAT CONTRACT
+//
+// SEND:
+// POST /api/chat/room
+//
+// READ:
+// GET /api/chat/room/:roomId
+//
+// MARK READ:
+// PATCH /api/chat/room/:roomId/read
+//
+// IDENTIFIERS:
+//
+// roomId
+//   Conversation / Socket.IO room.
+//   Examples:
+//   booking:<bookingId>
+//   negotiation:<conversationId>
+//
+// receiverId
+//   Actual receiver MongoDB user ID.
+//
+// bookingId
+//   Optional.
+//   Used for Booking Chat.
+//
+// serviceId
+//   Optional.
+//   Used for service / negotiation context.
+//
+// negotiationMode
+//   true  = pre-booking negotiation
+//   false = Booking Chat
+//
+// NEVER USE:
+//
+// /chat/send
+// /provider/chat/send
+//
+// IMPORTANT:
+//
+// roomId and receiverId are NOT interchangeable.
 // =====================================================
 
 class ChatRepository {
@@ -74,6 +117,22 @@ class ChatRepository {
     return value?.trim() ?? '';
   }
 
+  // =====================================================
+  // PARSE MESSAGE RESPONSE
+  //
+  // ApiService.post() returns Response<dynamic>.
+  //
+  // Therefore:
+  //
+  // response
+  //      ↓
+  // response.data
+  //      ↓
+  // Map<String, dynamic>
+  //      ↓
+  // ChatMessageModel
+  // =====================================================
+
   ChatMessageModel _parseMessageResponse(
     dynamic responseData,
   ) {
@@ -81,7 +140,8 @@ class ChatRepository {
       return responseData;
     }
 
-    final data = _asMap(
+    final data =
+        _asMap(
       responseData,
     );
 
@@ -93,9 +153,9 @@ class ChatRepository {
 
     dynamic messageData =
         data['chatMessage'] ??
-        data['messageData'] ??
-        data['data'] ??
-        data['message'];
+            data['savedMessage'] ??
+            data['messageData'] ??
+            data['data'];
 
     if (messageData is Map) {
       final nestedData =
@@ -103,27 +163,36 @@ class ChatRepository {
         messageData,
       );
 
-      if (nestedData['message'] is Map) {
-        messageData =
-            nestedData['message'];
-      } else if (
-          nestedData['chatMessage'] is Map) {
+      if (nestedData['chatMessage'] is Map) {
         messageData =
             nestedData['chatMessage'];
+      } else if (nestedData['savedMessage']
+          is Map) {
+        messageData =
+            nestedData['savedMessage'];
+      } else if (nestedData['data'] is Map) {
+        messageData =
+            nestedData['data'];
+      } else if (nestedData['message'] is Map) {
+        messageData =
+            nestedData['message'];
       }
     }
 
     if (messageData is! Map) {
       final looksLikeMessage =
           data['_id'] != null ||
-          data['id'] != null ||
-          data['roomId'] != null ||
-          data['chatRoomId'] != null ||
-          data['senderId'] != null ||
-          data['sender'] != null;
+              data['id'] != null ||
+              data['roomId'] != null ||
+              data['chatRoomId'] != null ||
+              data['senderId'] != null ||
+              data['receiverId'] != null ||
+              data['sender'] != null ||
+              data['receiver'] != null;
 
       if (looksLikeMessage) {
-        messageData = data;
+        messageData =
+            data;
       }
     }
 
@@ -143,6 +212,11 @@ class ChatRepository {
 
   // =====================================================
   // GET CHAT ROOMS
+  //
+  // May contain:
+  //
+  // booking:<bookingId>
+  // negotiation:<conversationId>
   // =====================================================
 
   Future<List<dynamic>> getChatRooms() async {
@@ -164,6 +238,10 @@ class ChatRepository {
 
   // =====================================================
   // GET CHAT MESSAGES
+  //
+  // ChatService should resolve:
+  //
+  // GET /api/chat/room/:roomId
   // =====================================================
 
   Future<List<ChatMessageModel>> getMessages(
@@ -212,7 +290,9 @@ class ChatRepository {
     }
 
     final normalizedPage =
-        page < 1 ? 1 : page;
+        page < 1
+            ? 1
+            : page;
 
     final normalizedLimit =
         limit < 1
@@ -248,13 +328,7 @@ class ChatRepository {
   // =====================================================
   // SEND TEXT MESSAGE
   //
-  // Common endpoint:
-  // POST /api/chat/send
-  //
-  // roomId      = conversation / socket room
-  // receiverId  = actual receiving user MongoDB ID
-  // bookingId   = optional booking
-  // serviceId   = optional service
+  // POST /api/chat/room
   // =====================================================
 
   Future<ChatMessageModel> sendMessage({
@@ -296,7 +370,7 @@ class ChatRepository {
     try {
       final response =
           await _apiService.post(
-        '/chat/send',
+        '/chat/room',
         data: <String, dynamic>{
           'roomId':
               normalizedRoomId,
@@ -341,6 +415,8 @@ class ChatRepository {
 
   // =====================================================
   // SEND IMAGE
+  //
+  // POST /api/chat/room
   // =====================================================
 
   Future<ChatMessageModel> sendImageMessage({
@@ -382,13 +458,16 @@ class ChatRepository {
     try {
       final response =
           await _apiService.post(
-        '/chat/send',
+        '/chat/room',
         data: <String, dynamic>{
           'roomId':
               normalizedRoomId,
 
           'receiverId':
               normalizedReceiverId,
+
+          'message':
+              normalizedImageUrl,
 
           'messageType':
               'image',
@@ -427,6 +506,8 @@ class ChatRepository {
 
   // =====================================================
   // SEND VIDEO
+  //
+  // POST /api/chat/room
   // =====================================================
 
   Future<ChatMessageModel> sendVideoMessage({
@@ -474,13 +555,16 @@ class ChatRepository {
     try {
       final response =
           await _apiService.post(
-        '/chat/send',
+        '/chat/room',
         data: <String, dynamic>{
           'roomId':
               normalizedRoomId,
 
           'receiverId':
               normalizedReceiverId,
+
+          'message':
+              normalizedVideoUrl,
 
           'messageType':
               'video',
@@ -523,6 +607,8 @@ class ChatRepository {
 
   // =====================================================
   // SEND FILE
+  //
+  // POST /api/chat/room
   // =====================================================
 
   Future<ChatMessageModel> sendFileMessage({
@@ -579,13 +665,16 @@ class ChatRepository {
     try {
       final response =
           await _apiService.post(
-        '/chat/send',
+        '/chat/room',
         data: <String, dynamic>{
           'roomId':
               normalizedRoomId,
 
           'receiverId':
               normalizedReceiverId,
+
+          'message':
+              normalizedFileName,
 
           'messageType':
               'file',
@@ -630,6 +719,8 @@ class ChatRepository {
 
   // =====================================================
   // SEND LOCATION
+  //
+  // POST /api/chat/room
   // =====================================================
 
   Future<ChatMessageModel> sendLocationMessage({
@@ -682,13 +773,16 @@ class ChatRepository {
     try {
       final response =
           await _apiService.post(
-        '/chat/send',
+        '/chat/room',
         data: <String, dynamic>{
           'roomId':
               normalizedRoomId,
 
           'receiverId':
               normalizedReceiverId,
+
+          'message':
+              '$latitude,$longitude',
 
           'messageType':
               'location',
@@ -757,6 +851,17 @@ class ChatRepository {
 
   // =====================================================
   // MARK ROOM AS READ
+  //
+  // Expected backend endpoint:
+  //
+  // PATCH /api/chat/room/:roomId/read
+  //
+  // IMPORTANT:
+  //
+  // OTP must NOT be required to mark messages read.
+  //
+  // The backend only needs to verify that the
+  // authenticated user participates in the conversation.
   // =====================================================
 
   Future<bool> markRoomAsRead(

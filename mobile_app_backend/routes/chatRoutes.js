@@ -9,6 +9,8 @@ import {
   markRoomMessagesAsRead,
   sendMessage,
   sendRoomMessage,
+  openNegotiation,
+  getNegotiations,
 } from "../controllers/chatController.js";
 
 import {
@@ -18,19 +20,61 @@ import {
 const router = express.Router();
 
 // =====================================================
+// EVENTEASE COMMON CHAT API
+//
+// This router is shared by:
+//
+// Customer application
+// Provider application
+//
+// Expected mount:
+//
+// app.use("/api/chat", chatRoutes);
+//
+// IMPORTANT:
+//
+// Customer and Provider must use the SAME endpoints.
+//
+// Do NOT create or use:
+//
+// /api/provider/chat/send
+//
+// Do NOT split sending between:
+//
+// Customer -> /api/chat/room
+// Provider -> /api/chat/send
+//
+// FINAL MESSAGE SEND:
+//
+// POST /api/chat/room
+// =====================================================
+
+// =====================================================
 // CHAT ROOMS
 // =====================================================
 
+// -----------------------------------------------------
 // GET /api/chat/rooms
-// GET /api/provider/chat/rooms
+//
+// Returns all conversations visible to authenticated
+// Customer or Provider.
+//
+// May contain:
+//
+// booking:<bookingId>
+// negotiation:<conversationId>
+// -----------------------------------------------------
+
 router.get(
   "/rooms",
   protect,
   getUserRooms
 );
 
+// -----------------------------------------------------
 // GET /api/chat/unread-count
-// GET /api/provider/chat/unread-count
+// -----------------------------------------------------
+
 router.get(
   "/unread-count",
   protect,
@@ -38,40 +82,233 @@ router.get(
 );
 
 // =====================================================
-// BOOKING ROOM MESSAGES
+// NEGOTIATION
 // =====================================================
 
+// -----------------------------------------------------
+// POST /api/chat/negotiation
+//
+// Creates or finds a PRE-BOOKING negotiation room.
+//
+// Expected body:
+//
+// {
+//   serviceId,
+//   providerId,
+//   topic,
+//   bookingDate?,        // optional
+//   bookingTime?         // optional
+// }
+//
+// IMPORTANT:
+//
+// bookingId is NOT required.
+//
+// Negotiation exists before an Order/Booking exists.
+// -----------------------------------------------------
+
+router.post(
+  "/negotiation",
+  protect,
+  openNegotiation
+);
+
+// -----------------------------------------------------
+// GET /api/chat/negotiations
+//
+// Returns negotiation conversations available to the
+// authenticated user.
+//
+// Customer:
+//
+// conversations started by Customer.
+//
+// Provider:
+//
+// incoming conversations from Customers.
+// -----------------------------------------------------
+
+router.get(
+  "/negotiations",
+  protect,
+  getNegotiations
+);
+
+// =====================================================
+// COMMON ROOM MESSAGE SEND
+// =====================================================
+
+// -----------------------------------------------------
 // POST /api/chat/room
-// POST /api/provider/chat/room
+//
+// THIS IS THE COMMON MESSAGE-SEND ENDPOINT.
+//
+// Used by:
+//
+// Customer -> Provider
+// Provider -> Customer
+//
+// Used for:
+//
+// Booking Chat
+// Negotiation Chat
+//
+// Expected common body:
+//
+// {
+//   roomId,
+//   receiverId,
+//   message,
+//
+//   bookingId?,         // Booking Chat
+//   serviceId?,         // negotiation/service context
+//   negotiationMode?    // true for negotiation
+// }
+//
+// Example Booking Chat:
+//
+// {
+//   "roomId": "booking:6afc2b5a4d44120fea00d917",
+//   "receiverId": "6a0ed202508ea0e994323191",
+//   "message": "I am on the way.",
+//   "bookingId": "6afc2b5a4d44120fea00d917",
+//   "serviceId": "6a123...",
+//   "negotiationMode": false
+// }
+//
+// Example Negotiation:
+//
+// {
+//   "roomId": "negotiation:6afe123...",
+//   "receiverId": "6a0ed202508ea0e994323191",
+//   "message": "I can offer this package for ₹60000.",
+//   "serviceId": "6a123...",
+//   "negotiationMode": true
+// }
+//
+// IMPORTANT:
+//
+// roomId and receiverId are NOT interchangeable.
+//
+// roomId
+//     Conversation identifier.
+//
+// receiverId
+//     Actual MongoDB user ID of the other participant.
+// -----------------------------------------------------
+
 router.post(
   "/room",
   protect,
   sendRoomMessage
 );
 
+// =====================================================
+// GET ROOM MESSAGES
+// =====================================================
+
+// -----------------------------------------------------
 // GET /api/chat/room/:roomId
-// GET /api/provider/chat/room/:roomId
+//
+// Used to fetch messages from either:
+//
+// booking:<bookingId>
+//
+// or:
+//
+// negotiation:<conversationId>
+// -----------------------------------------------------
+
 router.get(
   "/room/:roomId",
   protect,
   getRoomMessages
 );
 
-// GET /api/chat/:roomId/messages
-// GET /api/provider/chat/:roomId/messages
+// =====================================================
+// MARK ROOM AS READ
+// =====================================================
+
+// -----------------------------------------------------
+// PATCH /api/chat/room/:roomId/read
+// -----------------------------------------------------
+
+router.patch(
+  "/room/:roomId/read",
+  protect,
+  markRoomMessagesAsRead
+);
+
+// -----------------------------------------------------
+// PUT /api/chat/room/:roomId/read
 //
-// Compatibility route used by the Flutter applications.
+// Compatibility route for older Flutter clients.
+// -----------------------------------------------------
+
+router.put(
+  "/room/:roomId/read",
+  protect,
+  markRoomMessagesAsRead
+);
+
+// =====================================================
+// MESSAGE READ RECEIPT
+// =====================================================
+
+// -----------------------------------------------------
+// PATCH /api/chat/read/:messageId
+// -----------------------------------------------------
+
+router.patch(
+  "/read/:messageId",
+  protect,
+  markMessageAsRead
+);
+
+// -----------------------------------------------------
+// PUT /api/chat/read/:messageId
+//
+// Compatibility route.
+// -----------------------------------------------------
+
+router.put(
+  "/read/:messageId",
+  protect,
+  markMessageAsRead
+);
+
+// =====================================================
+// MESSAGE HISTORY COMPATIBILITY
+// =====================================================
+
+// -----------------------------------------------------
+// GET /api/chat/:roomId/messages
+//
+// Compatibility endpoint for existing Customer and
+// Provider Flutter code.
+//
+// New code should prefer:
+//
+// GET /api/chat/room/:roomId
+// -----------------------------------------------------
+
 router.get(
   "/:roomId/messages",
   protect,
   getRoomMessages
 );
 
+// -----------------------------------------------------
 // POST /api/chat/:roomId/messages
-// POST /api/provider/chat/:roomId/messages
 //
-// Insert the URL room ID into the request body because
-// sendRoomMessage reads roomId from req.body.
+// Legacy compatibility endpoint.
+//
+// This still delegates to the SAME sendRoomMessage
+// controller used by POST /api/chat/room.
+//
+// The room ID from the URL is copied into req.body.
+// -----------------------------------------------------
+
 router.post(
   "/:roomId/messages",
   protect,
@@ -92,53 +329,23 @@ router.post(
 );
 
 // =====================================================
-// MESSAGE READ RECEIPTS
+// ROOM READ COMPATIBILITY
 // =====================================================
 
-// PATCH /api/chat/read/:messageId
-// PATCH /api/provider/chat/read/:messageId
-router.patch(
-  "/read/:messageId",
-  protect,
-  markMessageAsRead
-);
-
-// PUT /api/chat/read/:messageId
-// PUT /api/provider/chat/read/:messageId
-router.put(
-  "/read/:messageId",
-  protect,
-  markMessageAsRead
-);
-
-// PATCH /api/chat/room/:roomId/read
-// PATCH /api/provider/chat/room/:roomId/read
-router.patch(
-  "/room/:roomId/read",
-  protect,
-  markRoomMessagesAsRead
-);
-
-// PUT /api/chat/room/:roomId/read
-// PUT /api/provider/chat/room/:roomId/read
-router.put(
-  "/room/:roomId/read",
-  protect,
-  markRoomMessagesAsRead
-);
-
+// -----------------------------------------------------
 // PATCH /api/chat/:roomId/read
-// PATCH /api/provider/chat/:roomId/read
-//
-// Compatibility route used by the Flutter applications.
+// -----------------------------------------------------
+
 router.patch(
   "/:roomId/read",
   protect,
   markRoomMessagesAsRead
 );
 
+// -----------------------------------------------------
 // PUT /api/chat/:roomId/read
-// PUT /api/provider/chat/:roomId/read
+// -----------------------------------------------------
+
 router.put(
   "/:roomId/read",
   protect,
@@ -146,23 +353,47 @@ router.put(
 );
 
 // =====================================================
-// DIRECT USER-TO-USER CHAT
+// LEGACY DIRECT CHAT
 //
-// Keep generic routes last so they do not intercept
-// /rooms, /unread-count, /room/:roomId, or room-message
-// compatibility routes.
+// Keep these LAST.
+//
+// Express route order matters because /:userId is
+// generic and must not intercept:
+//
+// /rooms
+// /negotiations
+// /negotiation
+// /unread-count
+// /room/...
+// /read/...
 // =====================================================
 
+// -----------------------------------------------------
 // POST /api/chat
-// POST /api/provider/chat
+//
+// Legacy direct user-to-user send.
+//
+// Do NOT use this for the new EventEase room architecture.
+//
+// New Customer and Provider message sending should use:
+//
+// POST /api/chat/room
+// -----------------------------------------------------
+
 router.post(
   "/",
   protect,
   sendMessage
 );
 
+// -----------------------------------------------------
 // GET /api/chat/:userId
-// GET /api/provider/chat/:userId
+//
+// Legacy direct conversation lookup.
+//
+// Keep last because this is a generic parameter route.
+// -----------------------------------------------------
+
 router.get(
   "/:userId",
   protect,
