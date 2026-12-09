@@ -1,0 +1,43 @@
+SMART MEDIA TRANSFER TOOLKIT - INSTALLATION AND TEST NOTES
+===========================================================
+
+INSTALLATION
+------------
+1. Extract the toolkit ZIP.
+2. Double-click setup_and_run_media_transfer.bat.
+3. The BAT detects or installs Python, creates .venv, installs required packages,
+   attempts optional HEIC/ImageHash packages, and launches the script unbuffered.
+4. Use DRY RUN first. Review Reports\<run_id>\files.csv and final_report.txt.
+5. Run again and choose VERIFIED MOVE only after the dry-run result is acceptable.
+
+VALIDATION COMPLETED BEFORE PACKAGING
+-------------------------------------
+- Python syntax/bytecode compilation: passed.
+- Multi-source recursive scan: passed.
+- Exact duplicate with a different filename: detected and routed to Duplicates.
+- Resized/re-encoded visual duplicate: detected by the built-in hash fallback.
+- Valid ZIP member streaming: passed.
+- ZIP member exact duplicate detection: passed.
+- Unsafe ../ ZIP traversal member: rejected.
+- Failed/unsafe source ZIP preservation: passed.
+- Destination-side SHA-256 read-back verification: passed.
+- Source deletion only after verified finalization: passed.
+- Successful ZIP deletion only after every member succeeded: passed.
+- Clean successful run exit code 0: passed.
+- Completed-with-errors exit code 4: passed.
+- Orphan .part cleanup: passed.
+- CSV, JSON, text, and log report generation: passed.
+- BAT files verified as CRLF Windows batch files.
+
+IMPORTANT LIMITATIONS
+---------------------
+- Hardware, USB/network failures, power loss, antivirus, permissions, and failing
+  disks can interrupt any transfer. The toolkit cannot promise zero interruption;
+  it protects the source until a destination file has been verified and supports
+  safe restart.
+- Strong perceptual hashes find many resized/recompressed copies but cannot prove
+  all crops, screenshots, watermarks, or same-subject photographs are duplicates.
+  Review Duplicates before permanently deleting anything.
+- Nested ZIP files are moved as archive files and are not recursively opened.
+- HEIC visual comparison requires the optional pillow-heif package. Without it,
+  HEIC files are still exact-hashed, verified, organized, and moved.
