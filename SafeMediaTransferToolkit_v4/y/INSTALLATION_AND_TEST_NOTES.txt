@@ -1,0 +1,34 @@
+SMART MEDIA TRANSFER TOOLKIT v3.0.0
+
+INSTALLATION
+1. Extract the ZIP completely.
+2. On Windows, double-click setup_and_run_media_transfer.bat.
+3. The launcher locates Python or installs Python 3.12 with winget, creates .venv, installs requirements, and opens the GUI.
+4. Use Dry run first. Inspect REPORTS/run_*/plan.csv and review_needed.csv.
+5. Re-analyze in Verified copy or Verified move mode before execution.
+
+VALIDATION COMPLETED
+- Python syntax compilation: passed.
+- Destination-aware move integration test: passed.
+- Different-name and different-format visual image comparison: passed.
+- SHA-256 exact duplicate handling: passed.
+- Lower-quality destination replacement into DELETED quarantine: passed.
+- Corrupted image quarantine: passed.
+- PDF and Word folder segregation: passed.
+- Verified move with source cleanup only after verification: passed.
+- MASTER content uniqueness check: passed.
+- Dry-run user-data immutability test: passed.
+- Verified-copy source-preservation test: passed.
+- Destination misalignment normalization test: passed.
+- CLI help/smoke test: passed.
+
+TEST RESULT SUMMARY
+Integration plan items: 8
+Execution failures: 0
+Authoritative MASTER files: 4
+Quarantined duplicates: 2
+Corrupt files quarantined: 1
+Lower-quality destination files moved to DELETED: 1
+
+LIMITS
+The automated tests use small generated files. They validate control flow and safety behavior but do not reproduce terabyte-scale hardware, filesystem, power-loss, or network conditions. Run a representative sample on the actual computer and drives before a full transfer.
