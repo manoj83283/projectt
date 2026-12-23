@@ -200,6 +200,10 @@ class ChatService {
   Future<ChatMessageModel> sendMessage({
     required String roomId,
     required String message,
+    String? bookingId,
+    String? receiverId,
+    String? serviceId,
+    bool negotiationMode = false,
   }) async {
     final response =
         await ApiService.instance.post(
@@ -207,6 +211,13 @@ class ChatService {
       data: {
         'roomId': roomId,
         'message': message,
+        if (bookingId != null && bookingId.trim().isNotEmpty)
+          'bookingId': bookingId.trim(),
+        if (receiverId != null && receiverId.trim().isNotEmpty)
+          'receiverId': receiverId.trim(),
+        if (serviceId != null && serviceId.trim().isNotEmpty)
+          'serviceId': serviceId.trim(),
+        'negotiationMode': negotiationMode,
       },
     );
 

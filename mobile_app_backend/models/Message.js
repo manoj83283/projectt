@@ -37,11 +37,8 @@ const messageSchema = new Schema(
     bookingId: {
       type: Schema.Types.ObjectId,
       ref: "Booking",
-      required: [
-        true,
-        "Booking ID is required",
-      ],
       index: true,
+      default: null,
     },
 
     roomId: {
@@ -165,6 +162,84 @@ const messageSchema = new Schema(
       lowercase: true,
       default:
         MESSAGE_TYPES.TEXT,
+    },
+
+    negotiationMode: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    serviceId: {
+      type: Schema.Types.ObjectId,
+      ref: "Service",
+      default: null,
+      index: true,
+    },
+
+    negotiationKind: {
+      type: String,
+      enum: [
+        "text",
+        "offer",
+        "counter",
+        "accept",
+        "reject",
+        "lock",
+        "schedule",
+        "schedule_accept",
+        "schedule_reject",
+      ],
+      default: "text",
+      index: true,
+    },
+
+    offerAmount: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+
+    offerCurrency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: "INR",
+    },
+
+    offerRound: {
+      type: Number,
+      default: null,
+      min: 1,
+    },
+
+    offerStatus: {
+      type: String,
+      enum: ["open", "accepted", "rejected", "superseded", "locked"],
+      default: null,
+      index: true,
+    },
+
+    offerParentId: {
+      type: Schema.Types.ObjectId,
+      ref: "Message",
+      default: null,
+      index: true,
+    },
+
+    proposedBookingDate: {
+      type: Date,
+      default: null,
+    },
+    proposedBookingTime: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    proposedDuration: {
+      type: String,
+      trim: true,
+      default: "",
     },
 
     // =================================================

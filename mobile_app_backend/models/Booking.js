@@ -443,6 +443,32 @@ const bookingSchema = new Schema(
         "Total amount cannot be negative",
       ],
     },
+    negotiatedAmount: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    negotiatedCurrency: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: "",
+    },
+    negotiatedAt: {
+      type: Date,
+      default: null,
+    },
+    negotiationLocked: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    negotiationRoomId: {
+      type: String,
+      trim: true,
+      default: "",
+      index: true,
+    },
 
     currency: {
       type: String,
@@ -583,6 +609,12 @@ const bookingSchema = new Schema(
       type: String,
       trim: true,
       default: "",
+      select: false,
+    },
+
+    serviceOtpExpiresAt: {
+      type: Date,
+      default: null,
       select: false,
     },
 
@@ -1977,6 +2009,7 @@ const hideSensitiveBookingFields = (
 ) => {
   delete returnedObject.serviceOtpHash;
   delete returnedObject.serviceOtpDisplay;
+  delete returnedObject.serviceOtpExpiresAt;
 
   return returnedObject;
 };

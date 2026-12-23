@@ -6,6 +6,7 @@ import Booking, {
 
 import Chat from "../models/chat.js";
 import Message from "../models/Message.js";
+import Negotiation from "../models/Negotiation.js";
 
 // =====================================================
 // CONSTANTS
@@ -1108,6 +1109,21 @@ export const openNegotiation =
           req
         );
 
+      const role =
+        getAuthenticatedUserRole(req);
+
+      if (
+        role &&
+        role !== "user" &&
+        role !== "customer"
+      ) {
+        return sendError(
+          res,
+          403,
+          "Only customers can open negotiations"
+        );
+      }
+
       if (
         !customerId ||
         !isValidObjectId(
@@ -1233,6 +1249,27 @@ export const openNegotiation =
           createNegotiationRoomId();
       }
 
+      await Negotiation.findOneAndUpdate(
+        { roomId },
+        {
+          $set: {
+            roomId,
+            customer: customerId,
+            provider: providerId,
+            service: serviceId,
+          },
+          $setOnInsert: {
+            status: "open",
+            currentRound: 0,
+          },
+        },
+        {
+          upsert: true,
+          new: true,
+          setDefaultsOnInsert: true,
+        }
+      );
+
       const room = {
         id:
           roomId,
@@ -1311,6 +1348,444 @@ export const openNegotiation =
       );
     }
   };
+
+// =====================================================
+// NEGOTIATION STATE AND PRICE OFFERS
+// =====================================================
+
+const getAuthorizedNegotiation = async (roomId, userId) => {
+  const normalizedRoomId = normalizeNegotiationRoomId(roomId);
+  if (!normalizedRoomId) return { error: "A valid negotiation room is required" };
+
+  const negotiation = await Negotiation.findOne({ roomId: normalizedRoomId });
+  if (!negotiation) return { error: "Negotiation not found", statusCode: 404 };
+
+  const customerId = negotiation.customer?.toString();
+  const providerId = negotiation.provider?.toString();
+  if (customerId !== userId && providerId !== userId) {
+    return { error: "Only negotiation participants can access this conversation", statusCode: 403 };
+  }
+
+  return { negotiation };
+};
+
+export const getNegotiation = async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      return sendError(res, 401, "Authentication required");
+    }
+
+    const authorized = await getAuthorizedNegotiation(req.params.roomId, userId);
+    if (authorized.error) {
+      return sendError(res, authorized.statusCode || 400, authorized.error);
+    }
+
+    const offers = await Message.find({
+      roomId: authorized.negotiation.roomId,
+      negotiationMode: true,
+      negotiationKind: { $in: ["offer", "counter", "accept", "reject", "lock"] },
+      deletedAt: null,
+    })
+      .sort({ createdAt: 1 })
+      .select("_id senderId receiverId negotiationKind offerAmount offerCurrency offerRound offerStatus offerParentId createdAt");
+
+    return res.status(200).json({
+      success: true,
+      negotiation: authorized.negotiation,
+      offers,
+      data: authorized.negotiation,
+    });
+  } catch (error) {
+    return sendControllerError(res, "Get Negotiation Error", error);
+  }
+};
+
+export const createNegotiationOffer = async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      return sendError(res, 401, "Authentication required");
+    }
+
+    const authorized = await getAuthorizedNegotiation(req.params.roomId, userId);
+    if (authorized.error) {
+      return sendError(res, authorized.statusCode || 400, authorized.error);
+    }
+
+    const negotiation = authorized.negotiation;
+    if (["accepted", "locked", "rejected", "cancelled"].includes(negotiation.status)) {
+      return sendError(res, 409, "Negotiation is closed", { status: negotiation.status });
+    }
+
+    const amount = normalizeNumber(req.body.amount ?? req.body.offerAmount, -1);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return sendError(res, 400, "A valid offer amount is required");
+    }
+
+    const parentId = normalizeString(req.body.offerParentId);
+    let parentOffer = null;
+    if (parentId) {
+      if (!isValidObjectId(parentId)) {
+        return sendError(res, 400, "Invalid parent offer ID");
+      }
+      parentOffer = await Message.findOne({
+        _id: parentId,
+        roomId: negotiation.roomId,
+        negotiationMode: true,
+        offerStatus: "open",
+        deletedAt: null,
+      });
+      if (!parentOffer) {
+        return sendError(res, 404, "The parent offer is unavailable or already closed");
+      }
+    }
+
+    negotiation.currentRound = Number(negotiation.currentRound || 0) + 1;
+    await negotiation.save();
+
+    await Message.updateMany(
+      {
+        roomId: negotiation.roomId,
+        negotiationMode: true,
+        offerStatus: "open",
+        deletedAt: null,
+      },
+      { $set: { offerStatus: "superseded" } }
+    );
+
+    const receiverId =
+      negotiation.customer.toString() === userId
+        ? negotiation.provider
+        : negotiation.customer;
+
+    const offerKind = parentOffer ? "counter" : "offer";
+    const offer = await Message.create({
+      roomId: negotiation.roomId,
+      senderId: userId,
+      receiverId,
+      sender: userId,
+      receiver: receiverId,
+      serviceId: negotiation.service,
+      negotiationMode: true,
+      negotiationKind: offerKind,
+      offerAmount: amount,
+      offerCurrency: normalizeString(req.body.currency, "INR").toUpperCase(),
+      offerRound: negotiation.currentRound,
+      offerStatus: "open",
+      offerParentId: parentOffer?._id || null,
+      message: `${offerKind === "counter" ? "Counter offer" : "Price offer"}: ${amount}`,
+      text: `${offerKind === "counter" ? "Counter offer" : "Price offer"}: ${amount}`,
+      content: `${offerKind === "counter" ? "Counter offer" : "Price offer"}: ${amount}`,
+      messageType: "text",
+      senderRole: getAuthenticatedUserRole(req) === "provider" ? "provider" : "customer",
+    });
+
+    const data = serializeRoomMessage(await populateRoomMessageQuery(Message.findById(offer._id)));
+    emitMessageCreated(data);
+
+    return res.status(201).json({
+      success: true,
+      message: "Price offer created",
+      offer: data,
+      negotiation,
+      data,
+    });
+  } catch (error) {
+    return sendControllerError(res, "Create Negotiation Offer Error", error);
+  }
+};
+
+export const proposeNegotiationSchedule = async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      return sendError(res, 401, "Authentication required");
+    }
+
+    const authorized = await getAuthorizedNegotiation(req.params.roomId, userId);
+    if (authorized.error) {
+      return sendError(res, authorized.statusCode || 400, authorized.error);
+    }
+
+    const negotiation = authorized.negotiation;
+    if (["accepted", "locked", "cancelled"].includes(negotiation.status)) {
+      return sendError(res, 409, "Negotiation is closed", { status: negotiation.status });
+    }
+
+    const proposedDate = normalizeString(req.body.bookingDate);
+    const proposedTime = normalizeString(req.body.bookingTime);
+    const proposedDuration = normalizeString(req.body.duration);
+    const parsedDate = proposedDate ? new Date(proposedDate) : null;
+
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
+      return sendError(res, 400, "A valid proposed booking date is required");
+    }
+    if (!proposedTime) {
+      return sendError(res, 400, "A valid proposed booking time is required");
+    }
+
+    const dayStart = new Date(parsedDate);
+    dayStart.setHours(0, 0, 0, 0);
+    const nextDay = new Date(dayStart);
+    nextDay.setDate(nextDay.getDate() + 1);
+
+    const conflict = await Booking.findOne({
+      provider: negotiation.provider,
+      bookingDate: {
+        $gte: dayStart,
+        $lt: nextDay,
+      },
+      bookingTime: proposedTime,
+      status: { $nin: ["cancelled", "rejected", "completed"] },
+      deletedAt: null,
+    }).select("_id bookingNumber status");
+
+    if (conflict) {
+      return sendError(res, 409, "The proposed date and time conflict with an existing booking", {
+        conflictBookingId: conflict._id,
+      });
+    }
+
+    const receiverId =
+      negotiation.customer.toString() === userId
+        ? negotiation.provider
+        : negotiation.customer;
+
+    const proposal = await Message.create({
+      roomId: negotiation.roomId,
+      senderId: userId,
+      receiverId,
+      sender: userId,
+      receiver: receiverId,
+      serviceId: negotiation.service,
+      negotiationMode: true,
+      negotiationKind: "schedule",
+      proposedBookingDate: parsedDate,
+      proposedBookingTime: proposedTime,
+      proposedDuration,
+      offerStatus: "open",
+      message: `Schedule proposal: ${parsedDate.toISOString().slice(0, 10)} ${proposedTime}`,
+      text: `Schedule proposal: ${parsedDate.toISOString().slice(0, 10)} ${proposedTime}`,
+      content: `Schedule proposal: ${parsedDate.toISOString().slice(0, 10)} ${proposedTime}`,
+      messageType: "text",
+      senderRole: getAuthenticatedUserRole(req) === "provider" ? "provider" : "customer",
+    });
+
+    negotiation.proposedBookingDate = parsedDate;
+    negotiation.proposedBookingTime = proposedTime;
+    negotiation.proposedDuration = proposedDuration;
+    await negotiation.save();
+
+    const data = serializeRoomMessage(await populateRoomMessageQuery(Message.findById(proposal._id)));
+    emitMessageCreated(data);
+
+    return res.status(201).json({
+      success: true,
+      message: "Schedule proposal created",
+      proposal: data,
+      negotiation,
+      data,
+    });
+  } catch (error) {
+    return sendControllerError(res, "Propose Negotiation Schedule Error", error);
+  }
+};
+
+export const respondToNegotiationSchedule = async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      return sendError(res, 401, "Authentication required");
+    }
+
+    const authorized = await getAuthorizedNegotiation(req.params.roomId, userId);
+    if (authorized.error) {
+      return sendError(res, authorized.statusCode || 400, authorized.error);
+    }
+
+    const negotiation = authorized.negotiation;
+    const proposal = await Message.findOne({
+      _id: req.params.proposalId,
+      roomId: negotiation.roomId,
+      negotiationMode: true,
+      negotiationKind: "schedule",
+      offerStatus: "open",
+      deletedAt: null,
+    });
+    if (!proposal) return sendError(res, 404, "Schedule proposal not found");
+    if (proposal.receiverId?.toString() !== userId) {
+      return sendError(res, 403, "Only the schedule proposal receiver can respond");
+    }
+
+    const action = normalizeString(req.body.action).toLowerCase();
+    if (!["accept", "reject"].includes(action)) {
+      return sendError(res, 400, "Action must be accept or reject");
+    }
+
+    proposal.offerStatus = action === "accept" ? "accepted" : "rejected";
+    await proposal.save();
+
+    if (action === "accept") {
+      negotiation.proposedBookingDate = proposal.proposedBookingDate;
+      negotiation.proposedBookingTime = proposal.proposedBookingTime;
+      negotiation.proposedDuration = proposal.proposedDuration;
+      await negotiation.save();
+    }
+
+    const responseMessage = await Message.create({
+      roomId: negotiation.roomId,
+      senderId: userId,
+      receiverId: proposal.senderId,
+      sender: userId,
+      receiver: proposal.senderId,
+      serviceId: negotiation.service,
+      negotiationMode: true,
+      negotiationKind: action === "accept" ? "schedule_accept" : "schedule_reject",
+      proposedBookingDate: proposal.proposedBookingDate,
+      proposedBookingTime: proposal.proposedBookingTime,
+      proposedDuration: proposal.proposedDuration,
+      offerStatus: action === "accept" ? "accepted" : "rejected",
+      offerParentId: proposal._id,
+      message: action === "accept" ? "Schedule accepted" : "Schedule rejected",
+      text: action === "accept" ? "Schedule accepted" : "Schedule rejected",
+      content: action === "accept" ? "Schedule accepted" : "Schedule rejected",
+      messageType: "text",
+      senderRole: getAuthenticatedUserRole(req) === "provider" ? "provider" : "customer",
+    });
+
+    const data = serializeRoomMessage(await populateRoomMessageQuery(Message.findById(responseMessage._id)));
+    emitMessageCreated(data);
+
+    return res.status(200).json({
+      success: true,
+      message: action === "accept" ? "Schedule accepted" : "Schedule rejected",
+      negotiation,
+      proposal: serializeRoomMessage(proposal),
+      response: data,
+      data,
+    });
+  } catch (error) {
+    return sendControllerError(res, "Respond Negotiation Schedule Error", error);
+  }
+};
+
+export const respondToNegotiationOffer = async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      return sendError(res, 401, "Authentication required");
+    }
+
+    const authorized = await getAuthorizedNegotiation(req.params.roomId, userId);
+    if (authorized.error) {
+      return sendError(res, authorized.statusCode || 400, authorized.error);
+    }
+
+    const negotiation = authorized.negotiation;
+    if (["accepted", "locked", "rejected", "cancelled"].includes(negotiation.status)) {
+      return sendError(res, 409, "Negotiation is closed", { status: negotiation.status });
+    }
+
+    const offer = await Message.findOne({
+      _id: req.params.offerId,
+      roomId: negotiation.roomId,
+      negotiationMode: true,
+      negotiationKind: { $in: ["offer", "counter"] },
+      deletedAt: null,
+    });
+    if (!offer) return sendError(res, 404, "Offer not found");
+
+    if (offer.receiverId?.toString() !== userId) {
+      return sendError(res, 403, "Only the offer receiver can respond");
+    }
+    if (offer.offerStatus !== "open") {
+      return sendError(res, 409, "Offer is no longer open", { status: offer.offerStatus });
+    }
+
+    const action = normalizeString(req.body.action).toLowerCase();
+    if (!["accept", "reject"].includes(action)) {
+      return sendError(res, 400, "Action must be accept or reject");
+    }
+
+    offer.offerStatus = action === "accept" ? "accepted" : "rejected";
+    await offer.save();
+
+    const responseMessage = await Message.create({
+      roomId: negotiation.roomId,
+      senderId: userId,
+      receiverId: offer.senderId,
+      sender: userId,
+      receiver: offer.senderId,
+      serviceId: negotiation.service,
+      negotiationMode: true,
+      negotiationKind: action,
+      offerAmount: offer.offerAmount,
+      offerCurrency: offer.offerCurrency,
+      offerRound: offer.offerRound,
+      offerStatus: action === "accept" ? "accepted" : "rejected",
+      offerParentId: offer._id,
+      message: action === "accept" ? "Offer accepted" : "Offer rejected",
+      text: action === "accept" ? "Offer accepted" : "Offer rejected",
+      content: action === "accept" ? "Offer accepted" : "Offer rejected",
+      messageType: "text",
+      senderRole: getAuthenticatedUserRole(req) === "provider" ? "provider" : "customer",
+    });
+
+    if (action === "accept") {
+      negotiation.status = "locked";
+      negotiation.finalAmount = offer.offerAmount;
+      negotiation.finalCurrency = offer.offerCurrency;
+      negotiation.acceptedOffer = offer._id;
+      negotiation.acceptedBy = userId;
+      negotiation.acceptedAt = new Date();
+      negotiation.lockedAt = new Date();
+      await negotiation.save();
+
+      offer.offerStatus = "locked";
+      await offer.save();
+
+      await Message.updateMany(
+        {
+          roomId: negotiation.roomId,
+          negotiationMode: true,
+          offerStatus: "open",
+          deletedAt: null,
+        },
+        { $set: { offerStatus: "superseded" } }
+      );
+
+      await Booking.updateMany(
+        { _id: negotiation.booking },
+        {
+          $set: {
+            negotiatedAmount: offer.offerAmount,
+            negotiatedCurrency: offer.offerCurrency,
+            negotiatedAt: negotiation.acceptedAt,
+            negotiationLocked: true,
+          },
+        }
+      );
+    } else {
+      negotiation.status = "open";
+      await negotiation.save();
+    }
+
+    const data = serializeRoomMessage(await populateRoomMessageQuery(Message.findById(responseMessage._id)));
+    emitMessageCreated(data);
+
+    return res.status(200).json({
+      success: true,
+      message: action === "accept" ? "Offer accepted and price locked" : "Offer rejected",
+      negotiation,
+      offer: serializeRoomMessage(offer),
+      response: data,
+      data: responseMessage,
+    });
+  } catch (error) {
+    return sendControllerError(res, "Respond Negotiation Offer Error", error);
+  }
+};
 
 // =====================================================
 // GET NEGOTIATIONS

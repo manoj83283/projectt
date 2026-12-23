@@ -9,6 +9,7 @@ import Booking, {
 
 import Service from "../models/service.js";
 import Notification from "../models/Notification.js";
+import Negotiation from "../models/Negotiation.js";
 import { sendNotification } from "../utils/notification.js";
 
 // =====================================================
@@ -2182,6 +2183,43 @@ export const createBooking =
             discountAmount
         );
 
+      const negotiationRoomId =
+        normalizeString(
+          req.body.negotiationRoomId ||
+          req.body.negotiationId
+        );
+
+      let lockedNegotiation = null;
+      if (
+        negotiationRoomId
+      ) {
+        lockedNegotiation =
+          await Negotiation.findOne({
+            roomId:
+              negotiationRoomId,
+            customer:
+              customerId,
+            provider:
+              providerId,
+            service:
+              resolvedServiceId,
+            status:
+              "locked",
+          });
+
+        if (!lockedNegotiation) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "Negotiation is not locked for this booking",
+          });
+        }
+      }
+
+      const finalBookedAmount =
+        lockedNegotiation?.finalAmount ||
+        totalAmount;
+
       const customerLocation =
         normalizeLocationPoint(
           req.body
@@ -2298,9 +2336,25 @@ export const createBooking =
           discountAmount,
 
           totalPrice:
-            totalAmount,
+            finalBookedAmount,
 
-          totalAmount,
+          totalAmount:
+            finalBookedAmount,
+
+          negotiatedAmount:
+            lockedNegotiation?.finalAmount || null,
+
+          negotiatedCurrency:
+            lockedNegotiation?.finalCurrency || "",
+
+          negotiatedAt:
+            lockedNegotiation?.acceptedAt || null,
+
+          negotiationLocked:
+            Boolean(lockedNegotiation),
+
+          negotiationRoomId:
+            lockedNegotiation?.roomId || "",
 
           currency:
             normalizeString(
@@ -2377,7 +2431,21 @@ export const createBooking =
       booking.serviceOtpDisplay =
         serviceOtp;
 
+      booking.serviceOtpExpiresAt =
+        new Date(
+          Date.now() +
+            24 *
+              60 *
+              60 *
+              1000
+        );
+
       await booking.save();
+
+      if (lockedNegotiation) {
+        lockedNegotiation.booking = booking._id;
+        await lockedNegotiation.save();
+      }
 
       const populatedBooking =
         await getPopulatedBooking(
@@ -3682,6 +3750,7 @@ export const getServiceOtp =
         ).select(
           [
             "+serviceOtpDisplay",
+            "+serviceOtpExpiresAt",
             "user",
             "customer",
             "status",
@@ -3844,6 +3913,17 @@ export const getServiceOtp =
         });
       }
 
+      if (
+        booking.serviceOtpExpiresAt &&
+        new Date(booking.serviceOtpExpiresAt).getTime() <= Date.now()
+      ) {
+        return res.status(410).json({
+          success: false,
+          message: "Service OTP has expired",
+          otpAvailable: false,
+        });
+      }
+
       const data = {
         bookingId:
           booking._id.toString(),
@@ -3955,7 +4035,7 @@ export const verifyServiceOtp =
         await Booking.findById(
           bookingId
         ).select(
-          "+serviceOtpHash +serviceOtpDisplay"
+          "+serviceOtpHash +serviceOtpDisplay +serviceOtpExpiresAt"
         );
 
       if (!booking) {
@@ -4084,6 +4164,16 @@ export const verifyServiceOtp =
         });
       }
 
+      if (
+        booking.serviceOtpExpiresAt &&
+        new Date(booking.serviceOtpExpiresAt).getTime() <= Date.now()
+      ) {
+        return res.status(410).json({
+          success: false,
+          message: "Service OTP has expired",
+        });
+      }
+
       const providedHash =
         hashServiceOtp(
           booking._id.toString(),
@@ -4163,6 +4253,15 @@ export const verifyServiceOtp =
         0;
 
       booking.otpLockedUntil =
+        null;
+
+      booking.serviceOtpDisplay =
+        "";
+
+      booking.serviceOtpHash =
+        "";
+
+      booking.serviceOtpExpiresAt =
         null;
 
       booking.status =

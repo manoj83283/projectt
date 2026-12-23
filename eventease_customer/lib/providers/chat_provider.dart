@@ -828,6 +828,14 @@ class ChatProvider extends ChangeNotifier {
             normalizedRoomId,
         message:
             normalizedMessage,
+        bookingId:
+            _currentBookingId,
+        receiverId:
+            _currentProviderId,
+        serviceId:
+            _currentServiceId,
+        negotiationMode:
+            _chatMode == ChatMode.negotiation,
       );
 
       /*

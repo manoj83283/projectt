@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/chat_message_model.dart';
 import '../repositories/chat_repository.dart';
+import '../services/socket_service.dart';
 
 // =====================================================
 // CHAT MODE
@@ -21,7 +22,23 @@ class ChatProvider extends ChangeNotifier {
   ChatProvider({
     ChatRepository? repository,
   }) : _repository =
-            repository ?? ChatRepository.instance;
+            repository ?? ChatRepository.instance {
+    SocketService.instance.onNewMessage((data) {
+      if (data is Map) {
+        final map =
+            data.map(
+              (key, value) =>
+                  MapEntry(key.toString(), value),
+            );
+        final message =
+            ChatMessageModel.fromJson(map);
+        if (_currentRoomId == null ||
+            message.chatRoomId == _currentRoomId) {
+          addLocalMessage(message);
+        }
+      }
+    });
+  }
 
   final ChatRepository _repository;
 
@@ -1487,6 +1504,9 @@ class ChatProvider extends ChangeNotifier {
     if (normalizedRoomId.isEmpty) {
       return;
     }
+
+    SocketService.instance.connect();
+    SocketService.instance.joinChatRoom(normalizedRoomId);
 
     _currentRoomId =
         normalizedRoomId;

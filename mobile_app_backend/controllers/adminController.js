@@ -15,44 +15,103 @@ export const getDashboardStats = async (
   next
 ) => {
   try {
-    const totalUsers = await User.countDocuments({
-      role: "user",
-    });
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
 
-    const totalProviders =
-      await User.countDocuments({
-        role: "provider",
-      });
+    const monthStart = new Date(
+      todayStart.getFullYear(),
+      todayStart.getMonth(),
+      1
+    );
 
-    const totalServices =
-      await Service.countDocuments();
+    const [
+      totalUsers,
+      totalProviders,
+      activeProviders,
+      pendingProviders,
+      totalServices,
+      activeServices,
+      totalBookings,
+      todayBookings,
+      pendingBookings,
+      confirmedBookings,
+      inProgressBookings,
+      completedBookings,
+      cancelledBookings,
+      recentBookings,
+      monthlyRevenueResult,
+      todayRevenueResult,
+      totalRevenueResult,
+    ] = await Promise.all([
+      User.countDocuments({ role: { $in: ["user", "customer"] } }),
+      User.countDocuments({ role: "provider" }),
+      User.countDocuments({ role: "provider", isActive: { $ne: false } }),
+      User.countDocuments({ role: "provider", verificationStatus: "pending" }),
+      Service.countDocuments({ deletedAt: null }),
+      Service.countDocuments({ deletedAt: null, isActive: { $ne: false }, isAvailable: { $ne: false } }),
+      Booking.countDocuments({ deletedAt: null }),
+      Booking.countDocuments({ deletedAt: null, createdAt: { $gte: todayStart } }),
+      Booking.countDocuments({ deletedAt: null, status: "pending" }),
+      Booking.countDocuments({ deletedAt: null, status: { $in: ["accepted", "otp_verified"] } }),
+      Booking.countDocuments({ deletedAt: null, status: "in_progress" }),
+      Booking.countDocuments({ deletedAt: null, status: "completed" }),
+      Booking.countDocuments({ deletedAt: null, status: "cancelled" }),
+      Booking.find({ deletedAt: null })
+        .populate("customer", "firstName lastName name email")
+        .populate("provider", "firstName lastName name email")
+        .populate("service", "title name")
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean(),
+      Booking.aggregate([
+        { $match: { deletedAt: null, createdAt: { $gte: monthStart }, paymentStatus: "paid" } },
+        { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+      ]),
+      Booking.aggregate([
+        { $match: { deletedAt: null, createdAt: { $gte: todayStart }, paymentStatus: "paid" } },
+        { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+      ]),
+      Booking.aggregate([
+        { $match: { deletedAt: null, paymentStatus: "paid" } },
+        { $group: { _id: null, total: { $sum: "$totalAmount" } } },
+      ]),
+    ]);
 
-    const totalBookings =
-      await Booking.countDocuments();
-
-    const totalOrders =
-      await Order.countDocuments();
-
-    const completedBookings =
-      await Booking.countDocuments({
-        status: "completed",
-      });
-
-    const pendingBookings =
-      await Booking.countDocuments({
-        status: "pending",
-      });
+    const summary = {
+      totalCustomers: totalUsers,
+      totalProviders,
+      activeProviders,
+      pendingProviders,
+      activeCustomers: totalUsers,
+      totalServices,
+      activeServices,
+      totalBookings,
+      todayBookings,
+      pendingBookings,
+      confirmedBookings,
+      inProgressBookings,
+      completedBookings,
+      cancelledBookings,
+      totalOrders: await Order.countDocuments(),
+      pendingKyc: pendingProviders,
+      totalRevenue: totalRevenueResult[0]?.total || 0,
+      monthlyRevenue: monthlyRevenueResult[0]?.total || 0,
+      todayRevenue: todayRevenueResult[0]?.total || 0,
+      totalCommission: 0,
+    };
 
     res.json({
       success: true,
-      stats: {
-        totalUsers,
-        totalProviders,
-        totalServices,
-        totalBookings,
-        totalOrders,
-        completedBookings,
-        pendingBookings,
+      stats: summary,
+      data: {
+        summary,
+        revenueChart: [],
+        bookingChart: [],
+        topProviders: [],
+        topServices: [],
+        recentBookings,
+        recentOrders: [],
+        generatedAt: new Date(),
       },
     });
   } catch (error) {
