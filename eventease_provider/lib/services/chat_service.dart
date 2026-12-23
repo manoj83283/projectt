@@ -22,10 +22,14 @@ class ChatService {
   Future<List<dynamic>> getChatRooms() async {
     try {
       final response = await _apiService.get(
-        '/provider/chat/rooms',
+        '/chat/rooms',
       );
 
-      return response['data'] ?? [];
+      final data = response['data'] ?? response;
+      if (data is Map) {
+        return List<dynamic>.from(data['rooms'] ?? data['data'] ?? []);
+      }
+      return List<dynamic>.from(data is List ? data : []);
     } catch (e) {
       log('Get Chat Rooms Error: $e');
       rethrow;
@@ -42,11 +46,15 @@ class ChatService {
   ) async {
     try {
       final response = await _apiService.get(
-        '/provider/chat/$chatRoomId/messages',
+        '/chat/room/${Uri.encodeComponent(chatRoomId)}',
       );
 
+      final payload =
+          response['data'] is Map ? response['data'] : response;
       final List<dynamic> data =
-          response['data'] ?? [];
+          payload is Map
+              ? List<dynamic>.from(payload['messages'] ?? payload['data'] ?? [])
+              : [];
 
       return data
           .map(
@@ -72,11 +80,15 @@ class ChatService {
   }) async {
     try {
       final response = await _apiService.get(
-        '/provider/chat/$chatRoomId/messages?page=$page&limit=$limit',
+        '/chat/room/${Uri.encodeComponent(chatRoomId)}?page=$page&limit=$limit',
       );
 
+      final payload =
+          response['data'] is Map ? response['data'] : response;
       final List<dynamic> data =
-          response['data'] ?? [];
+          payload is Map
+              ? List<dynamic>.from(payload['messages'] ?? payload['data'] ?? [])
+              : [];
 
       return data
           .map(
@@ -95,13 +107,16 @@ class ChatService {
   // =========================
 
   Future<ChatMessageModel> sendMessage({
+    String? roomId,
     required String receiverId,
     required String message,
   }) async {
     try {
       final response = await _apiService.post(
-        '/provider/chat/send',
+        '/chat/room',
         body: {
+          if (roomId != null && roomId.trim().isNotEmpty)
+            'roomId': roomId.trim(),
           'receiverId': receiverId,
           'message': message,
           'messageType': 'text',
@@ -265,7 +280,7 @@ class ChatService {
   ) async {
     try {
       await _apiService.patch(
-        '/provider/chat/room/$roomId/read',
+        '/chat/room/${Uri.encodeComponent(roomId)}/read',
       );
 
       return true;
@@ -330,7 +345,7 @@ class ChatService {
   Future<int> getUnreadCount() async {
     try {
       final response = await _apiService.get(
-        '/provider/chat/unread-count',
+        '/chat/unread-count',
       );
 
       return response['count'] ?? 0;

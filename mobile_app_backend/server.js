@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 import cors from "cors";
 import http from "http";
 import { Server } from "socket.io";
+import jwt from "jsonwebtoken";
 
 import connectDB from "./config/db.js";
 
@@ -25,6 +26,9 @@ import {
 } from "./middleware/errorMiddleware.js";
 
 import Message from "./models/Message.js";
+import Booking from "./models/Booking.js";
+import Negotiation from "./models/Negotiation.js";
+import { createRateLimit } from "./middleware/rateLimitMiddleware.js";
 
 dotenv.config();
 
@@ -168,6 +172,38 @@ export const io = new Server(
 
 global.io = io;
 
+io.use((socket, next) => {
+  try {
+    const token =
+      socket.handshake.auth?.token ||
+      socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, "");
+
+    if (!token) {
+      return next(new Error("Socket authentication required"));
+    }
+
+    const secret =
+      process.env.JWT_SECRET ||
+      "eventease-development-secret";
+
+    const decoded = jwt.verify(token, secret);
+
+    if (
+      decoded.type !== "access" ||
+      !decoded.id
+    ) {
+      return next(new Error("Invalid socket access token"));
+    }
+
+    socket.data.userId = decoded.id;
+    socket.data.role = decoded.role || "";
+    socket.data.authenticated = true;
+    return next();
+  } catch (error) {
+    return next(new Error("Socket authentication failed"));
+  }
+});
+
 // =====================================================
 // EXPRESS CONFIGURATION
 // =====================================================
@@ -298,6 +334,11 @@ app.get(
 
 app.use(
   "/api/auth",
+  createRateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    keyPrefix: "auth",
+  }),
   authRoutes
 );
 
@@ -757,11 +798,80 @@ io.on(
 
     socket.on(
       "joinRoom",
-      (roomId) => {
+      async (roomId) => {
+        const normalizedRoomId =
+          normalizeValue(roomId);
+        if (
+          normalizedRoomId &&
+          normalizedRoomId.startsWith("booking:")
+        ) {
+          const bookingId =
+            normalizedRoomId.replace(/^booking:/, "");
+          const booking =
+            await Booking.findById(bookingId).select("customer user provider");
+          if (!booking) return;
+          const customerId =
+            (booking.customer || booking.user)?.toString();
+          const providerId =
+            booking.provider?.toString();
+          if (
+            socket.data.userId !== customerId &&
+            socket.data.userId !== providerId
+          ) return;
+        } else if (
+          normalizedRoomId &&
+          normalizedRoomId.startsWith("negotiation:")
+        ) {
+          const negotiation =
+            await Negotiation.findOne({ roomId: normalizedRoomId });
+          if (!negotiation) return;
+          const userId = socket.data.userId;
+          if (
+            userId !== negotiation.customer?.toString() &&
+            userId !== negotiation.provider?.toString()
+          ) return;
+        }
         joinRoom(
           socket,
           roomId
         );
+      }
+    );
+
+    socket.on(
+      "join_room",
+      async (data) => {
+        const roomId =
+          normalizeValue(
+            typeof data === "string"
+              ? data
+              : data?.roomId
+          );
+
+        if (roomId) {
+          if (roomId.startsWith("booking:")) {
+            const booking =
+              await Booking.findById(roomId.replace(/^booking:/, "")).select("customer user provider");
+            if (!booking) return;
+            const customerId =
+              (booking.customer || booking.user)?.toString();
+            const providerId =
+              booking.provider?.toString();
+            if (
+              socket.data.userId !== customerId &&
+              socket.data.userId !== providerId
+            ) return;
+          } else if (roomId.startsWith("negotiation:")) {
+            const negotiation =
+              await Negotiation.findOne({ roomId });
+            if (!negotiation) return;
+            if (
+              socket.data.userId !== negotiation.customer?.toString() &&
+              socket.data.userId !== negotiation.provider?.toString()
+            ) return;
+          }
+          joinRoom(socket, roomId);
+        }
       }
     );
 
@@ -794,6 +904,22 @@ io.on(
           socket,
           roomId
         );
+      }
+    );
+
+    socket.on(
+      "leave_room",
+      (data) => {
+        const roomId =
+          normalizeValue(
+            typeof data === "string"
+              ? data
+              : data?.roomId
+          );
+
+        if (roomId) {
+          leaveRoom(socket, roomId);
+        }
       }
     );
 
@@ -889,6 +1015,7 @@ io.on(
 
           const senderId =
             normalizeValue(
+              socket.data.userId ||
               data?.senderId
             );
 
@@ -957,6 +1084,83 @@ io.on(
             return;
           }
 
+          if (roomId.startsWith("booking:")) {
+            const bookingId =
+              roomId.replace(/^booking:/, "");
+
+            const booking =
+              await Booking.findById(bookingId);
+
+            if (!booking) {
+              throw new Error("Booking chat room not found");
+            }
+
+            const customerId =
+              (booking.customer || booking.user)?.toString();
+            const providerId =
+              booking.provider?.toString();
+
+            if (
+              senderId !== customerId &&
+              senderId !== providerId
+            ) {
+              throw new Error("Only booking participants can send chat messages");
+            }
+
+            if (booking.chatEnabled !== true) {
+              throw new Error("Booking chat is currently disabled");
+            }
+
+            const calculatedReceiverId =
+              senderId === customerId
+                ? providerId
+                : customerId;
+
+            if (
+              receiverId &&
+              receiverId !== calculatedReceiverId
+            ) {
+              throw new Error("Receiver is not a participant in this booking");
+            }
+
+            data.receiverId = calculatedReceiverId;
+          } else if (roomId.startsWith("negotiation:")) {
+            const negotiation =
+              await Negotiation.findOne({ roomId });
+
+            if (!negotiation) {
+              throw new Error("Negotiation chat room not found");
+            }
+
+            const customerId =
+              negotiation.customer?.toString();
+            const providerId =
+              negotiation.provider?.toString();
+
+            if (
+              senderId !== customerId &&
+              senderId !== providerId
+            ) {
+              throw new Error("Only negotiation participants can send chat messages");
+            }
+
+            const calculatedReceiverId =
+              senderId === customerId
+                ? providerId
+                : customerId;
+
+            if (
+              receiverId &&
+              receiverId !== calculatedReceiverId
+            ) {
+              throw new Error("Receiver is not a participant in this negotiation");
+            }
+
+            data.receiverId = calculatedReceiverId;
+            data.negotiationMode = true;
+            data.serviceId = negotiation.service?.toString();
+          }
+
           const schemaPaths =
             Message.schema?.paths || {};
 
@@ -977,6 +1181,15 @@ io.on(
               "text",
             isRead: false,
             read: false,
+            negotiationMode:
+              data?.negotiationMode === true ||
+              roomId.startsWith("negotiation:"),
+            serviceId:
+              data?.serviceId,
+            clientMessageId:
+              normalizeValue(
+                data?.clientMessageId
+              ),
           };
 
           const messagePayload = {};
@@ -1010,10 +1223,25 @@ io.on(
             );
           }
 
-          const savedMessage =
-            await Message.create(
-              messagePayload
-            );
+          let savedMessage = null;
+
+          if (
+            messagePayload.clientMessageId
+          ) {
+            savedMessage =
+              await Message.findOne({
+                senderId,
+                clientMessageId:
+                  messagePayload.clientMessageId,
+              });
+          }
+
+          if (!savedMessage) {
+            savedMessage =
+              await Message.create(
+                messagePayload
+              );
+          }
 
           io.to(roomId).emit(
             "receiveMessage",

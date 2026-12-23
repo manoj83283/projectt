@@ -13,6 +13,33 @@ class DashboardService {
 
   final ApiService _api = ApiService();
 
+  Future<Map<String, dynamic>> getDashboard() async {
+    try {
+      final response = await _api.get('/admin/dashboard/stats');
+      final payload = response.data;
+      if (payload is Map &&
+          payload['data'] is Map<String, dynamic>) {
+        return Map<String, dynamic>.from(payload['data']);
+      }
+      if (payload is Map && payload['stats'] is Map) {
+        final stats = Map<String, dynamic>.from(payload['stats']);
+        return <String, dynamic>{
+          'summary': stats,
+          'revenueChart': <dynamic>[],
+          'bookingChart': <dynamic>[],
+          'topProviders': <dynamic>[],
+          'topServices': <dynamic>[],
+          'recentBookings': <dynamic>[],
+          'recentOrders': <dynamic>[],
+          'generatedAt': DateTime.now().toIso8601String(),
+        };
+      }
+      return <String, dynamic>{};
+    } on DioException catch (e) {
+      throw Exception(_parseError(e));
+    }
+  }
+
   // =====================================================
   // DASHBOARD OVERVIEW
   // =====================================================
@@ -66,8 +93,8 @@ class DashboardService {
       final response = await _api.get(
         '/admin/dashboard/revenue',
         query: {
-          'startDate': ?startDate,
-          'endDate': ?endDate,
+          if (startDate != null) 'startDate': startDate,
+          if (endDate != null) 'endDate': endDate,
         },
       );
 
@@ -331,6 +358,26 @@ class DashboardService {
         _parseError(e),
       );
     }
+  }
+
+  Future<Map<String, dynamic>>
+      getDashboardSummary() async {
+    final dashboard = await getDashboard();
+    return Map<String, dynamic>.from(dashboard['summary'] ?? {});
+  }
+
+  Future<List<dynamic>> getRevenueChart({
+    String range = 'monthly',
+  }) async {
+    final dashboard = await getDashboard();
+    return List<dynamic>.from(dashboard['revenueChart'] ?? []);
+  }
+
+  Future<List<dynamic>> getBookingChart({
+    String range = 'monthly',
+  }) async {
+    final dashboard = await getDashboard();
+    return List<dynamic>.from(dashboard['bookingChart'] ?? []);
   }
 
   // =====================================================

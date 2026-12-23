@@ -371,6 +371,10 @@ class ChatRepository {
   Future<ChatMessageModel> sendMessage({
     required String roomId,
     required String message,
+    String? bookingId,
+    String? receiverId,
+    String? serviceId,
+    bool negotiationMode = false,
   }) async {
     final normalizedRoomId =
         roomId.trim();
@@ -393,6 +397,10 @@ class ChatRepository {
     return _chatService.sendMessage(
       roomId: normalizedRoomId,
       message: normalizedMessage,
+      bookingId: bookingId,
+      receiverId: receiverId,
+      serviceId: serviceId,
+      negotiationMode: negotiationMode,
     );
   }
 

@@ -30,6 +30,8 @@ router.use(
 );
 
 router.get("/dashboard",protect,adminOnly,getDashboardStats);
+router.get("/dashboard/stats", protect, adminOnly, getDashboardStats);
+router.get("/dashboard/overview", protect, adminOnly, getDashboardStats);
 
 router.get("/users", getAllUsers);
 router.get("/providers", getAllProviders);

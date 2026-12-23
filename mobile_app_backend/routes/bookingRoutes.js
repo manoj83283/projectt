@@ -21,8 +21,15 @@ import {
   protect,
   authorizeRoles,
 } from "../middleware/authMiddleware.js";
+import { createRateLimit } from "../middleware/rateLimitMiddleware.js";
 
 const router = express.Router();
+
+const otpLimit = createRateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyPrefix: "otp",
+});
 
 const customerOnly = authorizeRoles(
   "user",
@@ -202,6 +209,7 @@ router.get(
 router.post(
   "/:id/verify-service-otp",
   protect,
+  otpLimit,
   providerOrAdmin,
   verifyServiceOtp
 );
@@ -209,6 +217,7 @@ router.post(
 router.post(
   "/:id/verify-otp",
   protect,
+  otpLimit,
   providerOrAdmin,
   verifyServiceOtp
 );

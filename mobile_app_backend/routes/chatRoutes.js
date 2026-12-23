@@ -11,6 +11,11 @@ import {
   sendRoomMessage,
   openNegotiation,
   getNegotiations,
+  createNegotiationOffer,
+  respondToNegotiationOffer,
+  getNegotiation,
+  proposeNegotiationSchedule,
+  respondToNegotiationSchedule,
 } from "../controllers/chatController.js";
 
 import {
@@ -132,6 +137,36 @@ router.get(
   "/negotiations",
   protect,
   getNegotiations
+);
+
+router.get(
+  "/negotiation/:roomId",
+  protect,
+  getNegotiation
+);
+
+router.post(
+  "/negotiation/:roomId/offers",
+  protect,
+  createNegotiationOffer
+);
+
+router.post(
+  "/negotiation/:roomId/offers/:offerId/respond",
+  protect,
+  respondToNegotiationOffer
+);
+
+router.post(
+  "/negotiation/:roomId/schedule",
+  protect,
+  proposeNegotiationSchedule
+);
+
+router.post(
+  "/negotiation/:roomId/schedule/:proposalId/respond",
+  protect,
+  respondToNegotiationSchedule
 );
 
 // =====================================================

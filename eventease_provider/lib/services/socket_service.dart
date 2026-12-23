@@ -3,6 +3,7 @@ import 'dart:developer';
 import 'package:socket_io_client/socket_io_client.dart'
     as io;
 
+import '../config/api_config.dart';
 import '../core/storage/storage_helper.dart';
 
 class SocketService {
@@ -40,8 +41,7 @@ class SocketService {
       disconnect();
 
       _socket = io.io(
-        // CHANGE TO YOUR BACKEND URL
-        'http://10.0.2.2:5000',
+        ApiConfig.socketUrl,
         io.OptionBuilder()
             .setTransports([
               'websocket',
@@ -143,6 +143,10 @@ class SocketService {
       {
         'roomId': roomId,
       },
+    );
+    _socket?.emit(
+      'joinRoom',
+      roomId,
     );
   }
 
@@ -324,10 +328,14 @@ class SocketService {
   void onNewMessage(
     Function(dynamic data) callback,
   ) {
-    _socket?.on(
+    for (final event in <String>[
       'new_message',
-      callback,
-    );
+      'newMessage',
+      'receiveMessage',
+      'receive_message',
+    ]) {
+      _socket?.on(event, callback);
+    }
   }
 
   void onTyping(
